@@ -1,0 +1,103 @@
+cabal-version: 3.4
+name: slidenotes-frp
+version: 0.1.0.0
+synopsis: Pure Dunai FRP animation combinators, vector scenes, and widgets for slidenotes
+description:
+  Browser-independent Dunai (MSF) functional reactive programming combinators,
+  easing functions, StepCanvas presentation-invariant stepping, declarative
+  vector scene primitives (SVG + Canvas 2D), and core reusable presentation
+  widgets for slidenotes. Compiles cleanly on native GHC and GHC WebAssembly.
+
+category: Graphics
+homepage: https://github.com/konn/slidenotes#readme
+bug-reports: https://github.com/konn/slidenotes/issues
+author: Hiromi ISHII
+maintainer: konn.jinro_at_gmail.com
+copyright: (c) Hiromi ISHII 2026- present
+license: BSD-3-Clause
+license-file: LICENSE
+build-type: Simple
+tested-with: ghc ==9.12.4
+extra-doc-files:
+  CHANGELOG.md
+  README.md
+
+source-repository head
+  type: git
+  location: https://github.com/konn/slidenotes
+  subdir: slidenotes-frp
+
+common defaults
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wmissing-export-lists
+    -Wmissing-home-modules
+    -Wpartial-fields
+    -Wredundant-constraints
+    -Wunused-packages
+
+  default-language: GHC2021
+  default-extensions:
+    DisambiguateRecordFields
+    DuplicateRecordFields
+    LambdaCase
+    NamedFieldPuns
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+  build-depends: base >=4.18 && <5
+
+library
+  import: defaults
+  hs-source-dirs: src
+  -- cabal-gild: discover src --exclude=src/**/Internal.hs
+  exposed-modules:
+    Slidenotes.FRP
+    Slidenotes.FRP.Easing
+    Slidenotes.FRP.Scene
+    Slidenotes.FRP.StepCanvas
+    Slidenotes.FRP.Types
+    Slidenotes.FRP.Widgets
+
+  -- cabal-gild: discover src --include=src/**/Internal.hs
+  other-modules:
+  build-depends:
+    aeson >=2.2 && <2.3,
+    containers >=0.6 && <0.9,
+    dunai >=0.13 && <0.15,
+    slidenotes-core >=0.1 && <0.2,
+    text >=2.0 && <2.2,
+
+test-suite slidenotes-frp-test
+  import: defaults
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Test.hs
+  ghc-options:
+    -threaded
+    -rtsopts
+    -O2
+    -with-rtsopts=-N
+
+  -- cabal-gild: discover test --exclude=test/Test.hs
+  other-modules:
+    Slidenotes.FRP.EasingSpec
+    Slidenotes.FRP.StepCanvasSpec
+    Slidenotes.FRP.WidgetsSpec
+
+  build-depends:
+    containers,
+    falsify >=0.4 && <0.5,
+    slidenotes-core,
+    slidenotes-frp,
+    tasty,
+    tasty-falsify >=0.1 && <0.2,
+    tasty-hunit,
+    text,
+
+  build-tool-depends: tasty-discover:tasty-discover

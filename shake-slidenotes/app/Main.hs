@@ -118,6 +118,9 @@ main = do
             ["test", "-j5", "slidenotes-core", "--test-show-details=direct"]
           runCmd
             "cabal"
+            ["test", "-j5", "slidenotes-frp", "--test-show-details=direct"]
+          runCmd
+            "cabal"
             ["test", "-j5", "slidenotes-compiler", "--test-show-details=direct"]
           runCmd
             "cabal"

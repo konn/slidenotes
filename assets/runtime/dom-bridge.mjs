@@ -320,6 +320,66 @@ export function installSnBridge() {
       overlayHost.innerHTML = svgHtml || "";
     },
 
+    discoverWidgetsJson() {
+      const host = document.getElementById("sn-slide-host");
+      if (!host) return "[]";
+      const out = [];
+      const widgets = host.querySelectorAll(".sn-widget[data-widget]");
+      widgets.forEach((el, idx) => {
+        const name = el.getAttribute("data-widget") || "";
+        let props = {};
+        try {
+          props = JSON.parse(el.getAttribute("data-props") || "{}");
+        } catch (_e) {
+          props = {};
+        }
+        const slots = {};
+        for (const tpl of el.querySelectorAll(":scope > template[data-slot]")) {
+          const sName = tpl.getAttribute("data-slot") || "default";
+          slots[sName] = tpl.innerHTML;
+        }
+        // Resolve indirect #fragment references in props (e.g. body="#side-note")
+        for (const [k, v] of Object.entries(props)) {
+          if (typeof v === "string" && v.startsWith("#")) {
+            const frag = document.getElementById(`sn-frag-${v.slice(1)}`);
+            if (frag) slots[k] = frag.innerHTML;
+          }
+        }
+        const rect = el.getBoundingClientRect();
+        out.push({
+          idx,
+          name,
+          props,
+          slots,
+          width: Math.max(240, el.offsetWidth || rect.width || 640),
+          height: Math.max(140, el.offsetHeight || rect.height || 260),
+        });
+      });
+      return JSON.stringify(out);
+    },
+
+    mountWidgetHtml(idx, html, macrosJson) {
+      const host = document.getElementById("sn-slide-host");
+      if (!host) return;
+      const widgets = host.querySelectorAll(".sn-widget[data-widget]");
+      const el = widgets[idx];
+      if (!el) return;
+      let target = el.querySelector(":scope > .sn-widget-render");
+      if (!target) {
+        target = document.createElement("div");
+        target.className = "sn-widget-render";
+        el.insertBefore(target, el.firstChild);
+      }
+      target.innerHTML = html || "";
+      let macros = {};
+      try {
+        macros = JSON.parse(macrosJson || "{}");
+      } catch (_e) {
+        macros = {};
+      }
+      renderMathIn(target, macros);
+    },
+
     clearPrintRoot() {
       const root = document.getElementById("sn-print-root");
       if (root) root.innerHTML = "";

@@ -62,6 +62,7 @@ library
     Slidenotes.Runtime.Bridge
     Slidenotes.Runtime.Model
     Slidenotes.Runtime.Overlay
+    Slidenotes.Runtime.Widgets
 
   -- cabal-gild: discover src --include=src/**/Internal.hs
   other-modules:
@@ -71,6 +72,7 @@ library
     containers >=0.6 && <0.9,
     miso >=1.15 && <1.16,
     slidenotes-core >=0.1 && <0.2,
+    slidenotes-frp >=0.1 && <0.2,
     text >=2.0 && <2.2,
 
 executable slidenotes-runtime

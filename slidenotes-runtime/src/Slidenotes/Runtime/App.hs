@@ -29,6 +29,7 @@ import Slidenotes.Core.Types
   , SlideIndex (..)
   , SlideTransition
   )
+import Slidenotes.FRP.Widgets (WidgetRegistry)
 import Slidenotes.Runtime.Bridge
   ( renderAllPrintSlides
   , subscribeKeyboard
@@ -38,6 +39,7 @@ import Slidenotes.Runtime.Bridge
   , updateSlideStepDom
   )
 import Slidenotes.Runtime.Model
+import Slidenotes.Runtime.Widgets (WidgetHostPool)
 
 -- | Miso actions driving the presentation runtime.
 data Action
@@ -50,9 +52,14 @@ data Action
 
 -- | Construct the top-level Miso 'App' for a hydrated 'DeckManifest'.
 slidenotesApp
-  :: DeckManifest -> ViewMode -> RuntimeState -> App RuntimeState Action
-slidenotesApp manifest mode initState =
-  (component initState updateModel viewApp)
+  :: WidgetHostPool
+  -> WidgetRegistry
+  -> DeckManifest
+  -> ViewMode
+  -> RuntimeState
+  -> App RuntimeState Action
+slidenotesApp pool registry manifest mode initState =
+  (component initState (updateModel pool registry) viewApp)
     { mount = Just MsgInit
     , mountPoint = Just "sn-app"
     , subs =
@@ -65,8 +72,12 @@ slidenotesApp manifest mode initState =
     }
 
 -- | Pure state transition + scheduled browser DOM effects.
-updateModel :: Action -> Effect () () RuntimeState Action
-updateModel = \case
+updateModel
+  :: WidgetHostPool
+  -> WidgetRegistry
+  -> Action
+  -> Effect () () RuntimeState Action
+updateModel pool registry = \case
   MsgInit -> do
     st <- get
     let (lw, lh, _) =
@@ -81,6 +92,9 @@ updateModel = \case
         io_ $ do
           let tr = resolveSlideTransition st
           syncSlideDom
+            pool
+            registry
+            st.manifest.config.theme
             lw
             lh
             st.slide
@@ -93,12 +107,12 @@ updateModel = \case
     prev <- get
     let next = applyShortcutAction scAct prev
     put next
-    scheduleDomSync prev next
+    scheduleDomSync pool registry prev next
   MsgJump sIdx cIdx -> do
     prev <- get
     let next = jumpTo sIdx cIdx prev
     put next
-    scheduleDomSync prev next
+    scheduleDomSync pool registry prev next
   MsgResize w h -> do
     prev <- get
     let next = setViewport w h prev
@@ -106,7 +120,16 @@ updateModel = \case
     case next.mode of
       ModeNormal -> do
         let (lw, lh, _) = computeStageScale next.manifest.config w h
-        io_ (updateSlideStepDom lw lh next.click next.direction)
+        io_
+          ( updateSlideStepDom
+              pool
+              next.manifest.config.theme
+              next.manifest.macros
+              lw
+              lh
+              next.click
+              next.direction
+          )
       _ -> pure ()
   MsgToggleOverview -> do
     prev <- get
@@ -122,6 +145,9 @@ updateModel = \case
             tr = resolveSlideTransition next
         io_
           ( syncSlideDom
+              pool
+              registry
+              next.manifest.config.theme
               lw
               lh
               next.slide
@@ -133,8 +159,12 @@ updateModel = \case
       _ -> pure ()
 
 scheduleDomSync
-  :: RuntimeState -> RuntimeState -> Effect () () RuntimeState Action
-scheduleDomSync prev next =
+  :: WidgetHostPool
+  -> WidgetRegistry
+  -> RuntimeState
+  -> RuntimeState
+  -> Effect () () RuntimeState Action
+scheduleDomSync pool registry prev next =
   let (lw, lh, _) =
         computeStageScale
           next.manifest.config
@@ -146,6 +176,9 @@ scheduleDomSync prev next =
               io_ $ do
                 let tr = resolveSlideTransition next
                 syncSlideDom
+                  pool
+                  registry
+                  next.manifest.config.theme
                   lw
                   lh
                   next.slide
@@ -156,7 +189,14 @@ scheduleDomSync prev next =
                 syncUrlHash next.slide next.click
           | prev.click /= next.click ->
               io_ $ do
-                updateSlideStepDom lw lh next.click next.direction
+                updateSlideStepDom
+                  pool
+                  next.manifest.config.theme
+                  next.manifest.macros
+                  lw
+                  lh
+                  next.click
+                  next.direction
                 syncUrlHash next.slide next.click
           | otherwise -> pure ()
         _ -> pure ()
@@ -169,9 +209,7 @@ resolveSlideTransition st =
       Nothing -> Just st.manifest.config.transition
     Nothing -> Just st.manifest.config.transition
 
--- | Render the Miso virtual DOM container (stage frame, HUD, overview grid, or
--- print container). Slide prose itself is hydrated into @#sn-slide-host@ from
--- prerendered @\<template\>@ elements.
+-- | Render the Miso virtual DOM container.
 viewApp :: RuntimeState -> View () () RuntimeState Action
 viewApp st = case st.mode of
   ModePrint _ ->
@@ -207,8 +245,7 @@ viewApp st = case st.mode of
                   <> T.pack (show clicksTot)
               else ""
      in H.div_
-          [ HP.class_ "sn-viewport"
-          ]
+          [HP.class_ "sn-viewport"]
           [ H.div_
               [ HP.id_ "sn-canvas-frame"
               , HP.class_ "sn-canvas-frame"

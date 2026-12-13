@@ -8,6 +8,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
 import Slidenotes.CLI (Command (..), formatDiagnostic, parserInfo)
+import Slidenotes.CLI.Scaffold (InitOptions (..))
 import Slidenotes.Compiler (CompileDiagnostic (..), DiagSeverity (..))
 
 test_cli :: TestTree
@@ -25,6 +26,21 @@ test_cli =
     , testCase "parses check subcommand" $
         case execParserPure defaultPrefs parserInfo ["check", "slides.md"] of
           Success cmd -> cmd @?= CmdCheck "slides.md"
+          other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "parses init --with-haskell subcommand" $
+        case execParserPure defaultPrefs parserInfo ["init", "my-talk", "--with-haskell", "--title", "FRP Talk"] of
+          Success cmd ->
+            cmd
+              @?= CmdInit
+                InitOptions
+                  { targetDir = "my-talk"
+                  , deckTitle = "FRP Talk"
+                  , withHaskell = True
+                  }
+          other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "parses add-widgets subcommand" $
+        case execParserPure defaultPrefs parserInfo ["add-widgets", "my-talk"] of
+          Success cmd -> cmd @?= CmdAddWidgets "my-talk"
           other -> assertFailure ("Expected Success, got: " <> show other)
     , testCase "formats slide diagnostic with 1-based slide index" $
         let diag =

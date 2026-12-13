@@ -595,14 +595,13 @@ Shake orchestrates both **repository development** and **deck builds**:
 - [x] Implement slide transitions (`fade`, `swap`, `wipe-*`, `slide-*`, `push`, `zoom`, `magic-move`), per-item Keynote build animations, FLIP-based **Magic Move** transitions, and the TikZ-style SVG anchor overlay engine (`.connect`/`.arrow`/`.ring` with `.draw` path animation).
 - [x] Ship `default`, `chalkboard`, and `slidev-compat` CSS themes (`themes/`) and bundle themes + Wasm runtime in `slidenotes build` and `shake-slidenotes`.
 
-### Milestone 3 — Dunai FRP Layer, User Cabal Widget Libraries & Graphics Bridges *(Next)*
-- Implement `slidenotes-frp` (`WidgetFrame` including measured `anchors :: Map Text Rect`, `stepProgress`, forward-ease/backward-snap invariant, Reanimate-like time combinators, `ThemePalette` binding).
-- Implement `msfCanvasComponent` & `msfSvgComponent` in `slidenotes-runtime` using `Miso.Canvas` and `Miso.Subscription.RAF`, plus slot/overlay injection into widgets.
-- Add `diagrams` (Canvas 2D & SVG) and `Rasterific` rendering bridges.
-- Implement `slidenotes init --with-haskell` / `slidenotes add-widgets` scaffolding a user-facing Cabal widget library with full HLS support.
-- Implement core reusable widgets (`Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`) and verify pure `MSF` stepping tests.
+### Milestone 3 — Dunai FRP Layer, User Cabal Widget Libraries & Graphics Bridges *(Complete)*
+- [x] Implement `slidenotes-frp` (`WidgetFrame` including measured `anchors :: Map Text Rect`, `stepProgress`/`stepLerp`/`stepValue`, forward-ease/backward-snap invariant, easing curves, `ThemePalette` binding, and pure `diagrams`-inspired vector `Scene` targeting both inline SVG and Canvas 2D ops).
+- [x] Mount Dunai `MSF` widgets cleanly inside `slidenotes-runtime` with inline Markdown slots, indirect `#fragment` references, and measured anchor injection, verified on both native GHC and `wasm32-wasi`.
+- [x] Implement `slidenotes init [--with-haskell]` and `slidenotes add-widgets` scaffolding a standard Cabal widget library (`slidenotes-widgets.cabal`, `cabal.project`, `hie.yaml`, `src/Widgets.hs`) with full HLS support.
+- [x] Implement core reusable widgets (`Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`, `EasingCurve`, `StepGraph`) and verify deterministic `MSF` stepping & `falsify` property tests.
 
-### Milestone 4 — Presenter Mode, LAN Remote, Laser, Ink & PDF Export
+### Milestone 4 — Presenter Mode, LAN Remote, Laser, Ink & PDF Export *(In Progress)*
 - Implement `slidenotes-server` (Warp + WebSockets, live reload, LAN URL + QR code, optional ink persistence).
 - Implement Presenter View (`/presenter`), `BroadcastChannel` static sync, virtual laser pointer, and per-slide vector ink overlay (ephemeral by default; pen, highlighter, eraser, undo/redo, optional persistence).
 - Implement `?print` print mode (`--with-clicks`, `--with-notes`, `window.__slidenotesReady`) and pure-Haskell headless Chrome/Chromium CDP PDF exporter (`slidenotes export pdf`).

@@ -52,7 +52,10 @@ library
   import: defaults
   hs-source-dirs: src
   -- cabal-gild: discover src --exclude=src/**/Internal.hs
-  exposed-modules: Slidenotes.CLI
+  exposed-modules:
+    Slidenotes.CLI
+    Slidenotes.CLI.Scaffold
+
   -- cabal-gild: discover src --include=src/**/Internal.hs
   other-modules:
   build-depends:

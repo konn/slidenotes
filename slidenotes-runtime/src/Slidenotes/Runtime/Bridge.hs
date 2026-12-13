@@ -1,5 +1,5 @@
--- | Browser DOM / KaTeX / Magic Move / SVG overlay JSFFI bridge built on
--- 'Miso.DSL'. Compiles on both native GHC (for HLS & tests) and GHC Wasm.
+-- | Browser DOM / KaTeX / Magic Move / SVG overlay / Dunai FRP widget JSFFI
+-- bridge built on 'Miso.DSL'. Compiles on both native GHC and GHC Wasm.
 module Slidenotes.Runtime.Bridge
   ( readEmbeddedManifest
   , readWindowContext
@@ -16,6 +16,7 @@ import Control.Monad (void, when)
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as BSL
 import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -37,6 +38,7 @@ import Miso.Effect (Sub)
 import Miso.String (MisoString, fromMisoString, ms)
 import Miso.Subscription.Util (createSub)
 
+import Slidenotes.Core.Geometry (Rect)
 import Slidenotes.Core.Manifest (DeckManifest (..), SlideMeta (..))
 import Slidenotes.Core.Types
   ( ClickIndex (..)
@@ -47,12 +49,18 @@ import Slidenotes.Core.Types
   , StepDirection (..)
   , renderSlideTransition
   )
+import Slidenotes.FRP.Widgets (WidgetRegistry)
 import Slidenotes.Runtime.Model
   ( PrintMode (..)
   , normalizeKeyCombo
   , resolveShortcut
   )
-import Slidenotes.Runtime.Overlay (MeasuredOverlay, buildOverlaySvg)
+import Slidenotes.Runtime.Overlay (MeasuredOverlay (..), buildOverlaySvg)
+import Slidenotes.Runtime.Widgets
+  ( WidgetHostPool
+  , mountSlideWidgets
+  , stepSlideWidgets
+  )
 
 -- | Read and decode the inline @\<script id="sn-manifest"\>@ JSON manifest.
 readEmbeddedManifest :: IO (Either Text DeckManifest)
@@ -85,9 +93,12 @@ readWindowContext = do
 
 -- | Swap the active slide DOM from @\<template id="sn-slide-N"\>@, run KaTeX
 -- rendering, trigger Magic Move FLIP / slide transitions, apply click state,
--- and synthesize the TikZ-style SVG overlay in pure Haskell.
+-- synthesize the TikZ-style SVG overlay, and mount Dunai FRP widgets.
 syncSlideDom
-  :: Double
+  :: WidgetHostPool
+  -> WidgetRegistry
+  -> Text
+  -> Double
   -> Double
   -> SlideIndex
   -> ClickIndex
@@ -96,6 +107,9 @@ syncSlideDom
   -> Map Text Text
   -> IO ()
 syncSlideDom
+  pool
+  registry
+  themeName
   logicalW
   logicalH
   (SlideIndex sIdx)
@@ -113,39 +127,49 @@ syncSlideDom
     void
       $ bridge # "swapSlide"
       $ (sIdx, cIdx, dirName, trName, macrosJson)
-    refreshSvgOverlay logicalW logicalH cIdx dir
+    anchors <- refreshSvgOverlay logicalW logicalH cIdx dir
+    mountSlideWidgets pool registry themeName macros anchors cIdx dir
 
 -- | Fast path when stepping clicks within the same slide: updates click
--- visibility, build animations, @data-class-at@, stepped code highlights, and
--- refreshes SVG overlay visibility without re-cloning the slide template.
-updateSlideStepDom :: Double -> Double -> ClickIndex -> StepDirection -> IO ()
-updateSlideStepDom logicalW logicalH (ClickIndex cIdx) dir = do
+-- visibility, build animations, @data-class-at@, stepped code highlights,
+-- Dunai FRP widgets, and SVG overlays without re-cloning the slide template.
+updateSlideStepDom
+  :: WidgetHostPool
+  -> Text
+  -> Map Text Text
+  -> Double
+  -> Double
+  -> ClickIndex
+  -> StepDirection
+  -> IO ()
+updateSlideStepDom pool themeName macros logicalW logicalH (ClickIndex cIdx) dir = do
   bridge <- jsg "__snBridge"
   let dirName :: MisoString
       dirName = ms (renderDir dir)
   void $ bridge # "applyClickStep" $ (cIdx, dirName)
-  refreshSvgOverlay logicalW logicalH cIdx dir
+  anchors <- refreshSvgOverlay logicalW logicalH cIdx dir
+  stepSlideWidgets pool themeName macros anchors cIdx dir 0.5
 
 -- | Measure all slide anchors via JSFFI, compute connector & ring SVG paths in
--- pure Haskell ('buildOverlaySvg'), and mount the SVG onto the active slide.
-refreshSvgOverlay :: Double -> Double -> Int -> StepDirection -> IO ()
+-- pure Haskell ('buildOverlaySvg'), mount the SVG, and return measured anchors.
+refreshSvgOverlay
+  :: Double -> Double -> Int -> StepDirection -> IO (Map Text Rect)
 refreshSvgOverlay logicalW logicalH cIdx dir = do
   bridge <- jsg "__snBridge"
   jsonVal <- bridge # "measureOverlayJson" $ (logicalW, logicalH)
   mJson <- fmap (fromMisoString @Text) <$> fromJSVal jsonVal
   case mJson of
-    Nothing -> pure ()
+    Nothing -> pure Map.empty
     Just rawJson ->
       case Aeson.eitherDecode (BSL.fromStrict (TE.encodeUtf8 rawJson)) of
-        Left _ -> pure ()
+        Left _ -> pure Map.empty
         Right (measured :: MeasuredOverlay) -> do
           let svgHtml :: MisoString
               svgHtml = ms (buildOverlaySvg logicalW logicalH cIdx dir measured)
           void $ bridge # "mountOverlaySvg" $ [svgHtml]
+          pure measured.anchors
 
--- | Expand all slides (and optionally every click step for 'PrintSteps') into
--- @#sn-print-root@, render KaTeX + SVG connectors on every printed page, and
--- signal @window.__slidenotesReady = true@ for headless Chrome PDF export.
+-- | Expand all slides into @#sn-print-root@ for @?print@ PDF export.
 renderAllPrintSlides :: Double -> Double -> DeckManifest -> PrintMode -> IO ()
 renderAllPrintSlides logicalW logicalH manifest printMode = do
   bridge <- jsg "__snBridge"
@@ -189,8 +213,7 @@ renderAllPrintSlides logicalW logicalH manifest printMode = do
     pages
   void $ bridge # "markReady" $ ()
 
--- | Update @window.location.hash@ via @history.replaceState@ without triggering
--- page scrolls.
+-- | Update @window.location.hash@ via @history.replaceState@.
 syncUrlHash :: SlideIndex -> ClickIndex -> IO ()
 syncUrlHash (SlideIndex sIdx) (ClickIndex cIdx) = do
   bridge <- jsg "__snBridge"
@@ -203,10 +226,9 @@ syncUrlHash (SlideIndex sIdx) (ClickIndex cIdx) = do
           )
   void $ bridge # "syncHash" $ [hashStr]
 
--- | Miso 'Sub' listening to global keyboard shortcuts (including configurable
--- fast key-repeat throttling).
+-- | Miso 'Sub' listening to global keyboard shortcuts with fast repeat throttling.
 -- SAFETY: The JS callback allocated by 'syncCallback1' is released by
--- 'freeFunction' inside 'createSub'\'s bracket cleanup when the component unmounts.
+-- 'freeFunction' inside 'createSub'\'s bracket cleanup on unmount.
 subscribeKeyboard
   :: ShortcutConfig
   -> (ShortcutAction -> action)
@@ -247,7 +269,7 @@ subscribeKeyboard cfg toAction sink _getModel =
           pure (normalizeKeyCombo ctrl alt meta shift <$> mKey)
 
 -- | Miso 'Sub' reporting browser viewport resize events.
--- SAFETY: The JS callback allocated by 'syncCallback2' is freed in 'release'.
+-- SAFETY: The JS callback allocated by 'syncCallback2' is freed on unmount.
 subscribeResize :: (Double -> Double -> action) -> Sub model action
 subscribeResize toAction sink _getModel =
   createSub acquire release sink _getModel

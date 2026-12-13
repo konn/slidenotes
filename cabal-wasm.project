@@ -5,6 +5,7 @@ with-hc-pkg: wasm32-wasi-ghc-pkg-9.12
 
 packages:
   slidenotes-core/*.cabal
+  slidenotes-frp/*.cabal
   slidenotes-runtime/*.cabal
 
 tests: False

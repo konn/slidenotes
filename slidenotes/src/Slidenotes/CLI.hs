@@ -23,6 +23,11 @@ import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 
+import Slidenotes.CLI.Scaffold
+  ( InitOptions (..)
+  , scaffoldDeck
+  , scaffoldHaskellWidgets
+  )
 import Slidenotes.Compiler
   ( CompileDiagnostic (..)
   , CompileResult (..)
@@ -36,6 +41,8 @@ import Slidenotes.Core.Types (DeckConfig (..))
 data Command
   = CmdBuild !FilePath !FilePath
   | CmdCheck !FilePath
+  | CmdInit !InitOptions
+  | CmdAddWidgets !FilePath
   deriving (Show, Eq)
 
 -- | Parser for @slidenotes@ subcommands.
@@ -74,6 +81,56 @@ commandParser =
               )
               ( progDesc
                   "Validate a slide deck and report diagnostics without writing output"
+              )
+          )
+        <> command
+          "init"
+          ( info
+              ( CmdInit
+                  <$> ( InitOptions
+                          <$> argument
+                            str
+                            ( metavar "DIR"
+                                <> value "."
+                                <> showDefault
+                                <> help
+                                  "Target directory for the new slide deck"
+                            )
+                          <*> ( T.pack
+                                  <$> strOption
+                                    ( long "title"
+                                        <> metavar "TITLE"
+                                        <> value "My Presentation"
+                                        <> showDefault
+                                        <> help "Initial deck title"
+                                    )
+                              )
+                          <*> switch
+                            ( long "with-haskell"
+                                <> help
+                                  "Also scaffold a Cabal widget library with HLS hie.yaml"
+                            )
+                      )
+              )
+              ( progDesc
+                  "Initialize a new slidenotes deck (Pure Markdown or +Haskell widgets)"
+              )
+          )
+        <> command
+          "add-widgets"
+          ( info
+              ( CmdAddWidgets
+                  <$> argument
+                    str
+                    ( metavar "DIR"
+                        <> value "."
+                        <> showDefault
+                        <> help
+                          "Existing deck directory to add a Cabal widget library to"
+                    )
+              )
+              ( progDesc
+                  "Add a standard Cabal widget library (slidenotes-widgets) to a deck"
               )
           )
     )
@@ -119,6 +176,24 @@ executeCommand = \case
         <> " slides, "
         <> show (length cr.diagnostics)
         <> " diagnostics."
+  CmdInit opts -> do
+    created <- scaffoldDeck opts
+    putStrLn
+      ( "Initialized deck in "
+          <> opts.targetDir
+          <> " ("
+          <> show (length created)
+          <> " files created)"
+      )
+  CmdAddWidgets dir -> do
+    created <- scaffoldHaskellWidgets dir
+    putStrLn
+      ( "Added Cabal widget library in "
+          <> dir
+          <> " ("
+          <> show (length created)
+          <> " files created)"
+      )
 
 -- | Parse command-line arguments and execute the requested command.
 runCLI :: IO ()
