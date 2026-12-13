@@ -1,0 +1,202 @@
+module Slidenotes.Compiler.CompilerSpec
+  ( test_compiler
+  )
+where
+
+import Data.ByteString.Lazy qualified as BSL
+import Data.Either (isLeft)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Text.IO qualified as TIO
+import System.FilePath ((</>))
+import Test.Falsify (assert, gen, (.$))
+import Test.Falsify.Generator qualified as Gen
+import Test.Falsify.Predicate qualified as P
+import Test.Falsify.Range qualified as Range
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.Falsify (testProperty)
+import Test.Tasty.Golden (goldenVsStringDiff)
+import Test.Tasty.HUnit
+  ( assertBool
+  , assertFailure
+  , testCase
+  , (@?=)
+  )
+import Text.Pandoc.Definition (Block (..), Inline (..), Pandoc (..))
+
+import Slidenotes.Compiler
+import Slidenotes.Compiler.Config (parseTomlConfig)
+import Slidenotes.Compiler.Pandoc (resolveExtensions, splitDeckMarkdown)
+import Slidenotes.Core.Manifest (DeckManifest (..), SlideMeta (..))
+import Slidenotes.Core.Types
+
+test_compiler :: TestTree
+test_compiler =
+  testGroup
+    "Slidenotes.Compiler"
+    [ testProperty "splitDeckMarkdown never splits on --- inside fenced code blocks" $ do
+        n <- gen (Gen.int (Range.inclusive (1, 5)))
+        let body =
+              T.unlines $
+                ["# Code Slide", "```yaml"]
+                  <> replicate n "---"
+                  <> ["key: val", "```"]
+            slides = splitDeckMarkdown body
+        assert (P.eq .$ ("expected", 1) .$ ("actual", length slides))
+    , testCase "parses TOML deck config including lists, markdown extensions, and shortcuts" $ do
+        let toml =
+              T.unlines
+                [ "[deck]"
+                , "title = \"Test Deck\""
+                , "theme = \"chalkboard\""
+                , "canvas_width = 1280"
+                , "transition = \"swap\""
+                , ""
+                , "[deck.lists]"
+                , "incremental = true"
+                , "depth = 3"
+                , "animation = \"wipe-right\""
+                , ""
+                , "[markdown]"
+                , "extensions = [\"+emoji\", \"-smart\"]"
+                , ""
+                , "[shortcuts]"
+                , "repeat_initial_ms = 200"
+                , "repeat_interval_ms = 50"
+                ]
+        case parseTomlConfig toml of
+          Left err -> assertFailure (T.unpack err)
+          Right cfg -> do
+            cfg.title @?= "Test Deck"
+            cfg.theme @?= "chalkboard"
+            cfg.canvasWidth @?= 1280
+            cfg.transition @?= TransitionSwap
+            cfg.lists.incremental @?= True
+            cfg.lists.depth @?= ListDepthLimit 3
+            cfg.lists.animation @?= AnimWipeRight
+            cfg.markdown.extensions @?= ["+emoji", "-smart"]
+            cfg.shortcuts.repeatInitialMs @?= 200
+            cfg.shortcuts.repeatIntervalMs @?= 50
+    , testCase "resolves configurable Pandoc extensions and rejects unknown names" $ do
+        assertBool "valid extensions accepted" (either (const False) (const True) (resolveExtensions ["+emoji", "-smart"]))
+        assertBool "invalid extension rejected" (isLeft (resolveExtensions ["+definitely_not_a_pandoc_ext"]))
+    , testCase "4-level cascading incremental list policy & attribute lifting" $ do
+        let md =
+              T.unlines
+                [ "---"
+                , "title: Policy Test"
+                , "incremental: true"
+                , "---"
+                , ""
+                , "# Slide 1"
+                , ""
+                , "- [Always shown]{.always}"
+                , "- [Drops second]{.drop click=2}"
+                , "- [Pops first]{.pop click=1}"
+                , "- Wipes third []{.wipe-right click=3}"
+                , ""
+                , "---"
+                , "incremental: false"
+                , "---"
+                , ""
+                , "# Slide 2"
+                , ""
+                , "- Static A"
+                , "- Static B"
+                ]
+        res <- compileDeckText defaultCompileOptions md
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr -> do
+            let slides = cr.manifest.slides
+            length slides @?= 2
+            case slides of
+              [s1, s2] -> do
+                s1.clicksTotal @?= 3
+                s2.clicksTotal @?= 0
+                assertBool "lifted data-anim=drop on li" ("<li" `T.isInfixOf` cr.html && "data-anim=\"drop\"" `T.isInfixOf` cr.html)
+                assertBool "lifted data-anim=pop on li" ("data-anim=\"pop\"" `T.isInfixOf` cr.html)
+                assertBool "lifted data-anim=wipe-right on li" ("data-anim=\"wipe-right\"" `T.isInfixOf` cr.html)
+              _ -> assertFailure "Expected exactly 2 slides"
+    , testCase "markdown_in_html_blocks parses Markdown inside raw HTML by default" $ do
+        let md =
+              T.unlines
+                [ "# Raw HTML Markdown"
+                , ""
+                , "<div class=\"custom-box\">**Bold** and $x^2$</div>"
+                , ""
+                , "```{=html}"
+                , "<div>**Literal**</div>"
+                , "```"
+                ]
+        res <- compileDeckText defaultCompileOptions md
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr -> do
+            assertBool "bold parsed inside raw html" ("<strong>Bold</strong>" `T.isInfixOf` cr.html)
+            assertBool "math preserved inside raw html" ("sn-math-inline" `T.isInfixOf` cr.html)
+            assertBool "raw html block opts out" ("**Literal**" `T.isInfixOf` cr.html)
+    , testCase "runs pluggable Haskell Pandoc filters before slide lowering" $ do
+        let uppercaseFilter = HaskellFilter $ \(Pandoc m bs) ->
+              pure (Right (Pandoc m (map shout bs)))
+            shout (Para [Str t]) = Para [Str (T.toUpper t)]
+            shout b = b
+            opts =
+              CompileOptions
+                { baseDir = defaultCompileOptions.baseDir
+                , baseConfig = defaultCompileOptions.baseConfig
+                , filters = [uppercaseFilter]
+                }
+        res <- compileDeckText opts "hello"
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr -> assertBool "filter ran" ("HELLO" `T.isInfixOf` cr.html)
+    , testCase "handles widgets with inline slots, overlays, fragments, and speaker notes" $ do
+        let md =
+              T.unlines
+                [ "# Widget Slide"
+                , ""
+                , "::: {.widget name=\"EasingCurve\" steps=3}"
+                , "::: {.slot name=\"caption\"}"
+                , "**Smooth** forward easing."
+                , ":::"
+                , "::: {.overlay top=\"8px\" right=\"12px\"}"
+                , "$1 - (1 - t)^3$"
+                , ":::"
+                , ":::"
+                , ""
+                , "::: {#side-note .fragment}"
+                , "Indirect **fragment** body."
+                , ":::"
+                , ""
+                , "::: notes"
+                , "Remember to demo step-back snap."
+                , ":::"
+                ]
+        res <- compileDeckText defaultCompileOptions md
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr -> do
+            case cr.manifest.slides of
+              [s1] -> do
+                s1.clicksTotal @?= 3
+                s1.hasNotes @?= True
+                s1.widgets @?= ["EasingCurve"]
+                assertBool "caption slot template" ("data-slot=\"caption\"" `T.isInfixOf` cr.html)
+                assertBool "overlay rendered" ("sn-widget-overlay" `T.isInfixOf` cr.html)
+                assertBool "fragment template emitted" ("id=\"sn-frag-side-note\"" `T.isInfixOf` cr.html)
+                assertBool "notes template emitted" ("sn-notes-template" `T.isInfixOf` cr.html)
+              _ -> assertFailure "Expected 1 slide"
+    , goldenVsStringDiff
+        "golden: welcome.md -> prerendered static HTML"
+        (\ref new -> ["diff", "-u", ref, new])
+        ("test" </> "golden" </> "welcome.golden.html")
+        ( do
+            let inputPath = "test" </> "golden" </> "welcome.md"
+            rawMd <- TIO.readFile inputPath
+            res <- compileDeckText defaultCompileOptions rawMd
+            case res of
+              Left err -> fail (T.unpack err)
+              Right cr -> pure (BSL.fromStrict (TE.encodeUtf8 cr.html))
+        )
+    ]
