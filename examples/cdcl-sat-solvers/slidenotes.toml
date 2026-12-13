@@ -1,0 +1,21 @@
+[deck]
+title = "充足可能性ソルバ (SAT ソルバ) の原理 リターンズ"
+theme = "default"
+aspect_ratio = "16/9"
+canvas_width = 1024
+transition = "fade"
+
+[deck.lists]
+incremental = false
+depth = 1
+animation = "fade"
+
+[math]
+macros_files = ["macros.yaml"]
+
+[code]
+theme = "pygments"
+
+[presenter]
+enabled = true
+timer_minutes = 45

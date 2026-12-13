@@ -1,0 +1,8 @@
+packages:
+  ./cdcl-slides.cabal
+  ../../slidenotes-core/slidenotes-core.cabal
+  ../../slidenotes-frp/slidenotes-frp.cabal
+  ../../slidenotes-runtime/slidenotes-runtime.cabal
+
+tests: True
+write-ghc-environment-files: never

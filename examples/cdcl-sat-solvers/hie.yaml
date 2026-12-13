@@ -1,0 +1,8 @@
+cradle:
+  cabal:
+    - path: "./src"
+      component: "lib:cdcl-slides"
+    - path: "./app"
+      component: "exe:cdcl-slides-runtime"
+    - path: "./test"
+      component: "test:cdcl-slides-test"

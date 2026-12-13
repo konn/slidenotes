@@ -76,19 +76,50 @@ splitDeckMarkdown raw =
     takeFrontmatter xs =
       case break isRuleLine xs of
         (candidate, _ : after)
-          | not (null candidate) && all looksLikeYamlLine candidate ->
+          | not (null candidate)
+              && any isYamlKeyLine candidate
+              && all looksLikeYamlLine candidate
+              && not (startsWithMarkdownHeading candidate) ->
               (Just (T.unlines candidate), after)
         _ -> (Nothing, xs)
+
+    startsWithMarkdownHeading :: [Text] -> Bool
+    startsWithMarkdownHeading ls' =
+      case dropWhile (T.null . T.strip) ls' of
+        (first : _) ->
+          let s = T.stripStart first
+           in "#" `T.isPrefixOf` s || "- " `T.isPrefixOf` s
+        [] -> False
+
+    isYamlKeyLine :: Text -> Bool
+    isYamlKeyLine line =
+      let s = T.stripStart line
+       in case T.breakOn ":" s of
+            (k, rest)
+              | not (T.null rest) && not (T.null k) ->
+                  T.all isYamlKeyChar k
+                    && ( T.length rest == 1
+                           || ": " `T.isPrefixOf` rest
+                           || ":\t" `T.isPrefixOf` rest
+                       )
+            _ -> False
+
+    isYamlKeyChar :: Char -> Bool
+    isYamlKeyChar c =
+      (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c == '_'
+        || c == '-'
 
     looksLikeYamlLine :: Text -> Bool
     looksLikeYamlLine line =
       let s = T.strip line
        in T.null s
-            || "#" `T.isPrefixOf` s
-            || "-" `T.isPrefixOf` s
             || " " `T.isPrefixOf` line
             || "\t" `T.isPrefixOf` line
-            || T.isInfixOf ":" s
+            || isYamlKeyLine line
+            || ("#" `T.isPrefixOf` s && not ("##" `T.isPrefixOf` s))
 
     isRuleLine :: Text -> Bool
     isRuleLine line =

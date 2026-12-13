@@ -1,0 +1,97 @@
+cabal-version: 3.4
+name: cdcl-slides
+version: 0.1.0.0
+synopsis: Standalone slidenotes deck with interactive CDCL SAT solver demos
+description:
+  Independent slidenotes presentation project implementing interactive
+  Haskell/Wasm widgets for a CDCL SAT solver lecture: freehand implication
+  graph cut validation, animated 1-UIP iterative resolution, bidirectional
+  Tseitin AST-to-CNF hover exploration, and supporting diagrams.
+
+category: Graphics
+author: Hiromi ISHII
+maintainer: konn.jinro_at_gmail.com
+copyright: (c) Hiromi ISHII 2026- present
+license: BSD-3-Clause
+license-file: LICENSE
+build-type: Simple
+tested-with: ghc ==9.12.4
+
+common defaults
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wmissing-export-lists
+    -Wmissing-home-modules
+    -Wpartial-fields
+    -Wredundant-constraints
+    -Wunused-packages
+
+  default-language: GHC2021
+  default-extensions:
+    DisambiguateRecordFields
+    DuplicateRecordFields
+    LambdaCase
+    NamedFieldPuns
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+  build-depends: base >=4.18 && <5
+
+library
+  import: defaults
+  hs-source-dirs: src
+  exposed-modules:
+    CDCL.Widgets
+
+  build-depends:
+    containers >=0.6 && <0.9,
+    dunai >=0.13 && <0.15,
+    slidenotes-core >=0.1 && <0.2,
+    slidenotes-frp >=0.1 && <0.2,
+    text >=2.0 && <2.2,
+
+executable cdcl-slides-runtime
+  import: defaults
+  hs-source-dirs: app
+  main-is: Main.hs
+
+  if arch(wasm32)
+    ghc-options:
+      -no-hs-main
+      -optl-mexec-model=reactor
+      "-optl-Wl,--export=hs_start"
+  else
+    ghc-options:
+      -threaded
+      -rtsopts
+      -with-rtsopts=-N
+
+  build-depends:
+    cdcl-slides,
+    slidenotes-runtime >=0.1 && <0.2,
+
+test-suite cdcl-slides-test
+  import: defaults
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Test.hs
+  other-modules:
+    CDCL.WidgetsSpec
+
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    cdcl-slides,
+    slidenotes-core,
+    slidenotes-frp,
+    tasty >=1.5 && <1.6,
+    tasty-hunit >=0.10 && <0.11,
+    text,

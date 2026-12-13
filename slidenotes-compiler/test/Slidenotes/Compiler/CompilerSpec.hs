@@ -225,6 +225,33 @@ test_compiler =
                 assertBool "connector data attrs" ("sn-connector" `T.isInfixOf` cr.html && "data-from=\"#lhs.south\"" `T.isInfixOf` cr.html && "data-bend=\"25\"" `T.isInfixOf` cr.html)
                 assertBool "ring data attrs" ("sn-ring" `T.isInfixOf` cr.html && "data-target=\"#lhs\"" `T.isInfixOf` cr.html)
               _ -> assertFailure "Expected 1 slide"
+    , testCase "splitDeckMarkdown does not mistake heading+bullet slides for YAML frontmatter" $ do
+        let md =
+              T.unlines
+                [ "# Cover"
+                , ""
+                , "---"
+                , ""
+                , "## DPLL: CDCL Ancestor"
+                , ""
+                , "- First point: detail"
+                , "- Second point"
+                , ""
+                , "---"
+                , "transition: fade"
+                , "---"
+                , ""
+                , "## Next Slide"
+                ]
+        let slides = splitDeckMarkdown md
+        length slides @?= 3
+        case slides of
+          [(_, b0), (fm1, b1), (fm2, _)] -> do
+            assertBool "cover body" ("# Cover" `T.isInfixOf` b0)
+            fm1 @?= Nothing
+            assertBool "bullet slide body preserved" ("## DPLL: CDCL Ancestor" `T.isInfixOf` b1)
+            assertBool "third slide frontmatter parsed" (fm2 == Just "transition: fade\n")
+          _ -> assertFailure "Expected 3 slides"
     , goldenVsStringDiff
         "golden: welcome.md -> prerendered static HTML"
         (\ref new -> ["diff", "-u", ref, new])
