@@ -127,6 +127,9 @@ main = do
             ["test", "-j5", "slidenotes-runtime", "--test-show-details=direct"]
           runCmd
             "cabal"
+            ["test", "-j5", "slidenotes-server", "--test-show-details=direct"]
+          runCmd
+            "cabal"
             ["test", "-j5", "slidenotes", "--test-show-details=direct"]
 
         phony "format" $ do

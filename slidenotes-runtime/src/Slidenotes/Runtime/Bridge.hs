@@ -1,5 +1,5 @@
--- | Browser DOM / KaTeX / Magic Move / SVG overlay / Dunai FRP widget JSFFI
--- bridge built on 'Miso.DSL'. Compiles on both native GHC and GHC Wasm.
+-- | Browser DOM / KaTeX / Magic Move / SVG overlay / Dunai FRP widget /
+-- Presenter Sync / Laser / Ink JSFFI bridge built on 'Miso.DSL'.
 module Slidenotes.Runtime.Bridge
   ( readEmbeddedManifest
   , readWindowContext
@@ -9,6 +9,15 @@ module Slidenotes.Runtime.Bridge
   , syncUrlHash
   , subscribeKeyboard
   , subscribeResize
+  , subscribeSyncTransport
+  , sendSyncMessage
+  , openPresenterWindow
+  , mountPresenterNotes
+  , setToolFlags
+  , applyRemoteLaser
+  , applyRemoteInkStroke
+  , clearSlideInk
+  , reloadWindow
   )
 where
 
@@ -40,6 +49,13 @@ import Miso.Subscription.Util (createSub)
 
 import Slidenotes.Core.Geometry (Rect)
 import Slidenotes.Core.Manifest (DeckManifest (..), SlideMeta (..))
+import Slidenotes.Core.Protocol
+  ( InkStroke
+  , LaserMovePayload (..)
+  , SyncMessage
+  , normalizedX
+  , normalizedY
+  )
 import Slidenotes.Core.Types
   ( ClickIndex (..)
   , ShortcutAction
@@ -76,24 +92,25 @@ readEmbeddedManifest = do
           pure (Left ("Failed to decode DeckManifest: " <> T.pack err))
         Right manifest -> pure (Right manifest)
 
--- | Read @(window.innerWidth, window.innerHeight, location.search, location.hash)@.
-readWindowContext :: IO (Double, Double, Text, Text)
+-- | Read @(innerWidth, innerHeight, pathname, search, hash)@.
+readWindowContext :: IO (Double, Double, Text, Text, Text)
 readWindowContext = do
   win <- jsg "window"
   wVal <- win ! "innerWidth"
   hVal <- win ! "innerHeight"
   loc <- win ! "location"
+  pathVal <- loc ! "pathname"
   searchVal <- loc ! "search"
   hashVal <- loc ! "hash"
   w <- fromMaybe 1024 <$> fromJSVal wVal
   h <- fromMaybe 576 <$> fromJSVal hVal
+  p <- maybe "" (fromMisoString @Text) <$> fromJSVal pathVal
   s <- maybe "" (fromMisoString @Text) <$> fromJSVal searchVal
   ha <- maybe "" (fromMisoString @Text) <$> fromJSVal hashVal
-  pure (w, h, s, ha)
+  pure (w, h, p, s, ha)
 
--- | Swap the active slide DOM from @\<template id="sn-slide-N"\>@, run KaTeX
--- rendering, trigger Magic Move FLIP / slide transitions, apply click state,
--- synthesize the TikZ-style SVG overlay, and mount Dunai FRP widgets.
+-- | Swap the active slide DOM, run KaTeX, trigger transitions & Magic Move,
+-- apply click state, synthesize SVG overlays, and mount Dunai FRP widgets.
 syncSlideDom
   :: WidgetHostPool
   -> WidgetRegistry
@@ -130,9 +147,7 @@ syncSlideDom
     anchors <- refreshSvgOverlay logicalW logicalH cIdx dir
     mountSlideWidgets pool registry themeName macros anchors cIdx dir
 
--- | Fast path when stepping clicks within the same slide: updates click
--- visibility, build animations, @data-class-at@, stepped code highlights,
--- Dunai FRP widgets, and SVG overlays without re-cloning the slide template.
+-- | Fast path when stepping clicks within the same slide.
 updateSlideStepDom
   :: WidgetHostPool
   -> Text
@@ -150,8 +165,7 @@ updateSlideStepDom pool themeName macros logicalW logicalH (ClickIndex cIdx) dir
   anchors <- refreshSvgOverlay logicalW logicalH cIdx dir
   stepSlideWidgets pool themeName macros anchors cIdx dir 0.5
 
--- | Measure all slide anchors via JSFFI, compute connector & ring SVG paths in
--- pure Haskell ('buildOverlaySvg'), mount the SVG, and return measured anchors.
+-- | Measure all slide anchors, render SVG overlay in pure Haskell, return anchors.
 refreshSvgOverlay
   :: Double -> Double -> Int -> StepDirection -> IO (Map Text Rect)
 refreshSvgOverlay logicalW logicalH cIdx dir = do
@@ -226,9 +240,89 @@ syncUrlHash (SlideIndex sIdx) (ClickIndex cIdx) = do
           )
   void $ bridge # "syncHash" $ [hashStr]
 
--- | Miso 'Sub' listening to global keyboard shortcuts with fast repeat throttling.
+-- | Broadcast a 'SyncMessage' over BroadcastChannel and WebSocket (if connected).
+sendSyncMessage :: SyncMessage -> IO ()
+sendSyncMessage msg = do
+  bridge <- jsg "__snBridge"
+  let raw :: MisoString
+      raw = ms (TE.decodeUtf8 (BSL.toStrict (Aeson.encode msg)))
+  void $ bridge # "sendSyncJson" $ [raw]
+
+-- | Open the synchronized Presenter View window (@?presenter=1@).
+openPresenterWindow :: IO ()
+openPresenterWindow = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "openPresenterWindow" $ ()
+
+-- | Populate @#sn-presenter-notes@ from the active slide's notes template.
+mountPresenterNotes :: SlideIndex -> IO ()
+mountPresenterNotes (SlideIndex sIdx) = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "mountPresenterNotes" $ [sIdx]
+
+-- | Toggle interactive browser laser pointer and ink drawing cursors/handlers.
+setToolFlags :: Bool -> Bool -> IO ()
+setToolFlags laserOn inkOn = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "setToolFlags" $ (laserOn, inkOn)
+
+-- | Update the virtual laser dot from a remote 'LaserMovePayload'.
+applyRemoteLaser :: LaserMovePayload -> IO ()
+applyRemoteLaser payload = do
+  bridge <- jsg "__snBridge"
+  void
+    $ bridge # "applyRemoteLaser"
+    $ ( payload.active
+      , normalizedX payload.position
+      , normalizedY payload.position
+      )
+
+-- | Draw an incoming synced 'InkStroke' onto the active slide's ink layer.
+applyRemoteInkStroke :: InkStroke -> IO ()
+applyRemoteInkStroke stroke = do
+  bridge <- jsg "__snBridge"
+  let raw :: MisoString
+      raw = ms (TE.decodeUtf8 (BSL.toStrict (Aeson.encode stroke)))
+  void $ bridge # "applyInkStrokeJson" $ [raw]
+
+-- | Clear vector ink strokes for a given slide.
+clearSlideInk :: SlideIndex -> IO ()
+clearSlideInk (SlideIndex sIdx) = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "clearInkForSlide" $ [sIdx]
+
+-- | Reload the browser page on live-reload notification.
+reloadWindow :: IO ()
+reloadWindow = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "reloadWindow" $ ()
+
+-- | Miso 'Sub' listening to incoming 'SyncMessage's from BroadcastChannel or WebSocket.
 -- SAFETY: The JS callback allocated by 'syncCallback1' is released by
 -- 'freeFunction' inside 'createSub'\'s bracket cleanup on unmount.
+subscribeSyncTransport :: (SyncMessage -> action) -> Sub model action
+subscribeSyncTransport toAction sink _getModel =
+  createSub acquire release sink _getModel
+  where
+    acquire = do
+      bridge <- jsg "__snBridge"
+      cb <- syncCallback1 $ \strVal -> do
+        mTxt <- fmap (fromMisoString @Text) <$> fromJSVal strVal
+        case mTxt of
+          Nothing -> pure ()
+          Just txt ->
+            case Aeson.eitherDecode (BSL.fromStrict (TE.encodeUtf8 txt)) of
+              Right msg -> sink (toAction msg)
+              Left _ -> pure ()
+      void $ bridge # "addSyncListener" $ [cb]
+      pure (bridge, cb)
+
+    release (bridge, cb) = do
+      void $ bridge # "removeSyncListener" $ [cb]
+      freeFunction (Function cb)
+
+-- | Miso 'Sub' listening to global keyboard shortcuts with fast repeat throttling.
+-- SAFETY: The JS callback allocated by 'syncCallback1' is released on unmount.
 subscribeKeyboard
   :: ShortcutConfig
   -> (ShortcutAction -> action)

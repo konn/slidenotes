@@ -6,6 +6,8 @@ module Slidenotes.Core.Protocol
   , NormalizedPoint
   , mkNormalizedPoint
   , clampNormalizedPoint
+  , normalizedX
+  , normalizedY
   , CanvasPoint (..)
   , InkTool (..)
   , InkStroke (..)
@@ -51,14 +53,22 @@ instance FromJSON ClientRole where
     other -> fail ("Unknown ClientRole: " <> T.unpack other)
 
 -- | Normalized slide-space coordinate guaranteed to lie in @[0, 1]^2@.
--- Access coordinates via @OverloadedRecordDot@ (@pt.x@, @pt.y@).
--- Intentionally does not derive 'Generic' so the @[0, 1]^2@ invariant cannot
--- be bypassed via 'GHC.Generics.to'.
+-- Access coordinates via 'normalizedX' and 'normalizedY'.
+-- Intentionally hides its constructor and does not derive 'Generic' so the
+-- @[0, 1]^2@ invariant cannot be bypassed.
 data NormalizedPoint = NormalizedPoint
   { x :: !Double
   , y :: !Double
   }
   deriving stock (Show, Eq, Ord)
+
+-- | Extract the normalized horizontal coordinate in @[0, 1]@.
+normalizedX :: NormalizedPoint -> Double
+normalizedX p = p.x
+
+-- | Extract the normalized vertical coordinate in @[0, 1]@.
+normalizedY :: NormalizedPoint -> Double
+normalizedY p = p.y
 
 mkNormalizedPoint :: Double -> Double -> Either Text NormalizedPoint
 mkNormalizedPoint x y

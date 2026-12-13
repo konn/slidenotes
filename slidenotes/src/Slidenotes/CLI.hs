@@ -1,4 +1,5 @@
--- | Command-line interface for the @slidenotes@ presentation compiler.
+-- | Command-line interface for the @slidenotes@ presentation compiler,
+-- live/LAN presenter server, and pure-Haskell CDP PDF exporter.
 module Slidenotes.CLI
   ( Command (..)
   , commandParser
@@ -35,7 +36,13 @@ import Slidenotes.Compiler
   , compileDeckFile
   )
 import Slidenotes.Core.Manifest (DeckManifest (..))
-import Slidenotes.Core.Types (DeckConfig (..))
+import Slidenotes.Core.Types (DeckConfig (..), PresenterConfig (..))
+import Slidenotes.Server.App (ServerConfig (..), runSlideServer)
+import Slidenotes.Server.PDF
+  ( PdfExportOptions (..)
+  , defaultPdfExportOptions
+  , exportDeckPdf
+  )
 
 -- | Top-level CLI subcommands.
 data Command
@@ -43,6 +50,8 @@ data Command
   | CmdCheck !FilePath
   | CmdInit !InitOptions
   | CmdAddWidgets !FilePath
+  | CmdServe !FilePath !FilePath !Text !Int
+  | CmdExportPdf !FilePath !FilePath !Bool
   deriving (Show, Eq)
 
 -- | Parser for @slidenotes@ subcommands.
@@ -133,6 +142,74 @@ commandParser =
                   "Add a standard Cabal widget library (slidenotes-widgets) to a deck"
               )
           )
+        <> command
+          "serve"
+          ( info
+              ( CmdServe
+                  <$> argument
+                    str
+                    ( metavar "SLIDES.md"
+                        <> help "Input Pandoc Markdown slide deck"
+                    )
+                  <*> strOption
+                    ( long "out-dir"
+                        <> short 'o'
+                        <> metavar "DIR"
+                        <> value "dist"
+                        <> showDefault
+                        <> help "Directory to build and serve from"
+                    )
+                  <*> ( T.pack
+                          <$> strOption
+                            ( long "bind"
+                                <> metavar "HOST"
+                                <> value "0.0.0.0"
+                                <> showDefault
+                                <> help
+                                  "Bind host for LAN presenter/remote access"
+                            )
+                      )
+                  <*> option
+                    auto
+                    ( long "port"
+                        <> short 'p'
+                        <> metavar "PORT"
+                        <> value 3030
+                        <> showDefault
+                        <> help "HTTP/WebSocket port"
+                    )
+              )
+              ( progDesc
+                  "Build and serve a deck with LAN Presenter View & WebSocket sync"
+              )
+          )
+        <> command
+          "export-pdf"
+          ( info
+              ( CmdExportPdf
+                  <$> argument
+                    str
+                    ( metavar "SLIDES.md"
+                        <> help "Input Pandoc Markdown slide deck"
+                    )
+                  <*> strOption
+                    ( long "output"
+                        <> short 'o'
+                        <> metavar "FILE.pdf"
+                        <> value "slides.pdf"
+                        <> showDefault
+                        <> help "Output PDF path"
+                    )
+                  <*> switch
+                    ( long "with-clicks"
+                        <> help
+                          "Export every incremental click step as a separate PDF page"
+                    )
+              )
+              ( progDesc
+                  "Export a deck to vector PDF via headless Chrome/Chromium CDP"
+              )
+          )
     )
 
 -- | Full 'Options.Applicative.ParserInfo' with help text.
@@ -158,16 +235,12 @@ formatDiagnostic d =
 executeCommand :: Command -> IO ()
 executeCommand = \case
   CmdBuild mdPath outDir -> do
-    cr <- runCompile mdPath
-    createDirectoryIfMissing True outDir
-    let outFile = outDir </> "index.html"
-    TIO.writeFile outFile cr.html
-    bundleDeckAssets cr.manifest.config.theme outDir
+    cr <- buildDeckToDir mdPath outDir
     putStrLn $
       "Built "
         <> show (length cr.manifest.slides)
         <> " slides -> "
-        <> outFile
+        <> (outDir </> "index.html")
   CmdCheck mdPath -> do
     cr <- runCompile mdPath
     putStrLn $
@@ -194,6 +267,33 @@ executeCommand = \case
           <> show (length created)
           <> " files created)"
       )
+  CmdServe mdPath outDir bindHost port -> do
+    cr <- buildDeckToDir mdPath outDir
+    runSlideServer
+      ServerConfig
+        { distDir = outDir
+        , bindHost
+        , port
+        , annotationsFile = cr.manifest.config.presenter.annotationsFile
+        }
+  CmdExportPdf mdPath pdfPath withClicks -> do
+    let tmpDist = "_build" </> "pdf-dist"
+    _ <- buildDeckToDir mdPath tmpDist
+    let opts = (defaultPdfExportOptions tmpDist pdfPath){withClicks}
+    res <- exportDeckPdf opts
+    case res of
+      Left err -> do
+        hPutStrLn stderr ("PDF export error: " <> T.unpack err)
+        exitFailure
+      Right out -> putStrLn ("Exported PDF -> " <> out)
+
+buildDeckToDir :: FilePath -> FilePath -> IO CompileResult
+buildDeckToDir mdPath outDir = do
+  cr <- runCompile mdPath
+  createDirectoryIfMissing True outDir
+  TIO.writeFile (outDir </> "index.html") cr.html
+  bundleDeckAssets cr.manifest.config.theme outDir
+  pure cr
 
 -- | Parse command-line arguments and execute the requested command.
 runCLI :: IO ()

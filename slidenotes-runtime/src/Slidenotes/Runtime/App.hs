@@ -1,5 +1,5 @@
 -- | Top-level Miso 1.15 MVU application acting as the sole browser state
--- manager for @slidenotes@.
+-- manager for @slidenotes@ (Normal, Overview, Presenter, Remote, and Print modes).
 module Slidenotes.Runtime.App
   ( Action (..)
   , slidenotesApp
@@ -22,6 +22,7 @@ import Miso.Types (Component (..))
 import Numeric (showFFloat)
 
 import Slidenotes.Core.Manifest (DeckManifest (..), SlideMeta (..))
+import Slidenotes.Core.Protocol (SyncMessage (..), SyncNavPayload (..))
 import Slidenotes.Core.Types
   ( ClickIndex (..)
   , DeckConfig (..)
@@ -31,9 +32,18 @@ import Slidenotes.Core.Types
   )
 import Slidenotes.FRP.Widgets (WidgetRegistry)
 import Slidenotes.Runtime.Bridge
-  ( renderAllPrintSlides
+  ( applyRemoteInkStroke
+  , applyRemoteLaser
+  , clearSlideInk
+  , mountPresenterNotes
+  , openPresenterWindow
+  , reloadWindow
+  , renderAllPrintSlides
+  , sendSyncMessage
+  , setToolFlags
   , subscribeKeyboard
   , subscribeResize
+  , subscribeSyncTransport
   , syncSlideDom
   , syncUrlHash
   , updateSlideStepDom
@@ -48,6 +58,7 @@ data Action
   | MsgJump !SlideIndex !ClickIndex
   | MsgResize !Double !Double
   | MsgToggleOverview
+  | MsgSync !SyncMessage
   deriving (Show, Eq)
 
 -- | Construct the top-level Miso 'App' for a hydrated 'DeckManifest'.
@@ -68,10 +79,11 @@ slidenotesApp pool registry manifest mode initState =
           _ ->
             [ subscribeKeyboard manifest.config.shortcuts MsgShortcut
             , subscribeResize MsgResize
+            , subscribeSyncTransport MsgSync
             ]
     }
 
--- | Pure state transition + scheduled browser DOM effects.
+-- | Pure state transition + scheduled browser DOM & sync effects.
 updateModel
   :: WidgetHostPool
   -> WidgetRegistry
@@ -88,6 +100,24 @@ updateModel pool registry = \case
     case st.mode of
       ModePrint pm ->
         io_ (renderAllPrintSlides lw lh st.manifest pm)
+      ModePresenter ->
+        io_ $ do
+          let tr = resolveSlideTransition st
+          syncSlideDom
+            pool
+            registry
+            st.manifest.config.theme
+            lw
+            lh
+            st.slide
+            st.click
+            st.direction
+            tr
+            st.manifest.macros
+          mountPresenterNotes st.slide
+          setToolFlags st.laserActive st.inkActive
+      ModeRemote ->
+        io_ (mountPresenterNotes st.slide)
       _ ->
         io_ $ do
           let tr = resolveSlideTransition st
@@ -103,16 +133,28 @@ updateModel pool registry = \case
             tr
             st.manifest.macros
           syncUrlHash st.slide st.click
+          setToolFlags st.laserActive st.inkActive
   MsgShortcut scAct -> do
     prev <- get
-    let next = applyShortcutAction scAct prev
-    put next
-    scheduleDomSync pool registry prev next
+    case scAct of
+      ActOpenPresenter -> io_ openPresenterWindow
+      ActClearInk ->
+        io_ $ do
+          clearSlideInk prev.slide
+          sendSyncMessage (MsgInkClear prev.slide)
+      _ -> do
+        let next = applyShortcutAction scAct prev
+        put next
+        scheduleDomSync True pool registry prev next
+        if prev.laserActive /= next.laserActive
+          || prev.inkActive /= next.inkActive
+          then io_ (setToolFlags next.laserActive next.inkActive)
+          else pure ()
   MsgJump sIdx cIdx -> do
     prev <- get
     let next = jumpTo sIdx cIdx prev
     put next
-    scheduleDomSync pool registry prev next
+    scheduleDomSync True pool registry prev next
   MsgResize w h -> do
     prev <- get
     let next = setViewport w h prev
@@ -157,19 +199,44 @@ updateModel pool registry = \case
               next.manifest.macros
           )
       _ -> pure ()
+  MsgSync syncMsg -> do
+    prev <- get
+    case syncMsg of
+      MsgSyncNav nav -> do
+        let next = jumpTo nav.slide nav.click prev
+        put next
+        scheduleDomSync False pool registry prev next
+      MsgLaserMove lp -> io_ (applyRemoteLaser lp)
+      MsgInkStroke st -> io_ (applyRemoteInkStroke st)
+      MsgInkClear sIdx -> io_ (clearSlideInk sIdx)
+      MsgReloadDeck _ -> io_ reloadWindow
+      _ -> pure ()
 
 scheduleDomSync
-  :: WidgetHostPool
+  :: Bool
+  -> WidgetHostPool
   -> WidgetRegistry
   -> RuntimeState
   -> RuntimeState
   -> Effect () () RuntimeState Action
-scheduleDomSync pool registry prev next =
+scheduleDomSync shouldBroadcast pool registry prev next =
   let (lw, lh, _) =
         computeStageScale
           next.manifest.config
           next.viewportWidth
           next.viewportHeight
+      navMsg =
+        MsgSyncNav
+          SyncNavPayload
+            { slide = next.slide
+            , click = next.click
+            , direction = next.direction
+            }
+      maybeBroadcast =
+        if shouldBroadcast
+          && (prev.slide /= next.slide || prev.click /= next.click)
+          then sendSyncMessage navMsg
+          else pure ()
    in case next.mode of
         ModeNormal
           | prev.mode /= ModeNormal || prev.slide /= next.slide ->
@@ -187,6 +254,7 @@ scheduleDomSync pool registry prev next =
                   tr
                   next.manifest.macros
                 syncUrlHash next.slide next.click
+                maybeBroadcast
           | prev.click /= next.click ->
               io_ $ do
                 updateSlideStepDom
@@ -198,7 +266,39 @@ scheduleDomSync pool registry prev next =
                   next.click
                   next.direction
                 syncUrlHash next.slide next.click
+                maybeBroadcast
           | otherwise -> pure ()
+        ModePresenter ->
+          io_ $ do
+            let tr = resolveSlideTransition next
+            if prev.slide /= next.slide
+              then
+                syncSlideDom
+                  pool
+                  registry
+                  next.manifest.config.theme
+                  lw
+                  lh
+                  next.slide
+                  next.click
+                  next.direction
+                  tr
+                  next.manifest.macros
+              else
+                updateSlideStepDom
+                  pool
+                  next.manifest.config.theme
+                  next.manifest.macros
+                  lw
+                  lh
+                  next.click
+                  next.direction
+            mountPresenterNotes next.slide
+            maybeBroadcast
+        ModeRemote ->
+          io_ $ do
+            mountPresenterNotes next.slide
+            maybeBroadcast
         _ -> pure ()
 
 resolveSlideTransition :: RuntimeState -> Maybe SlideTransition
@@ -216,6 +316,10 @@ viewApp st = case st.mode of
     H.div_ [HP.id_ "sn-print-root", HP.class_ "sn-print-root"] []
   ModeOverview ->
     viewOverview st
+  ModePresenter ->
+    viewPresenter st
+  ModeRemote ->
+    viewRemote st
   ModeNormal ->
     let (lw, lh, scale) =
           computeStageScale
@@ -230,20 +334,7 @@ viewApp st = case st.mode of
             <> ";transform:scale("
             <> fmtNum scale
             <> ");"
-        slideNum = T.pack (show (st.slide.unSlideIndex + 1))
-        totalNum = T.pack (show (max 1 st.slideCount))
-        clicksTot = currentSlideClicks st
-        hudText =
-          slideNum
-            <> " / "
-            <> totalNum
-            <> if clicksTot > 0
-              then
-                " · "
-                  <> T.pack (show st.click.unClickIndex)
-                  <> "/"
-                  <> T.pack (show clicksTot)
-              else ""
+        hudText = formatHudCounter st
      in H.div_
           [HP.class_ "sn-viewport"]
           [ H.div_
@@ -253,6 +344,8 @@ viewApp st = case st.mode of
               ]
               [ H.div_ [HP.id_ "sn-slide-host", HP.class_ "sn-slide-host"] []
               , H.div_ [HP.id_ "sn-overlay-host", HP.class_ "sn-overlay-host"] []
+              , H.div_ [HP.id_ "sn-ink-layer", HP.class_ "sn-ink-layer"] []
+              , H.div_ [HP.id_ "sn-laser-dot", HP.class_ "sn-laser-dot"] []
               ]
           , H.div_
               [HP.class_ "sn-hud"]
@@ -274,8 +367,116 @@ viewApp st = case st.mode of
                   , HE.onClick (MsgShortcut ActNextStep)
                   ]
                   [text "›"]
+              , H.button_
+                  [ HP.class_ (if st.laserActive then "sn-hud-btn sn-active" else "sn-hud-btn")
+                  , HP.title_ "Laser pointer (l)"
+                  , HE.onClick (MsgShortcut ActToggleLaser)
+                  ]
+                  [text "●"]
+              , H.button_
+                  [ HP.class_ (if st.inkActive then "sn-hud-btn sn-active" else "sn-hud-btn")
+                  , HP.title_ "Draw ink (d)"
+                  , HE.onClick (MsgShortcut ActToggleInk)
+                  ]
+                  [text "✎"]
+              , H.button_
+                  [ HP.class_ "sn-hud-btn"
+                  , HP.title_ "Presenter view (p)"
+                  , HE.onClick (MsgShortcut ActOpenPresenter)
+                  ]
+                  [text "⊞"]
               ]
           ]
+
+viewPresenter :: RuntimeState -> View () () RuntimeState Action
+viewPresenter st =
+  let (lw, lh, scale) =
+        computeStageScale
+          st.manifest.config
+          (st.viewportWidth * 0.52)
+          (st.viewportHeight * 0.72)
+      stageStyle =
+        "width:"
+          <> fmtPx lw
+          <> ";height:"
+          <> fmtPx lh
+          <> ";transform:scale("
+          <> fmtNum scale
+          <> ");"
+   in H.div_
+        [HP.class_ "sn-presenter"]
+        [ H.div_
+            [HP.class_ "sn-presenter-bar"]
+            [ H.strong_ [] [text (ms ("Presenter · " <> st.manifest.config.title))]
+            , H.span_ [] [text (ms (formatHudCounter st))]
+            ]
+        , H.div_
+            [HP.class_ "sn-presenter-stage"]
+            [ H.div_
+                [ HP.id_ "sn-canvas-frame"
+                , HP.class_ "sn-canvas-frame"
+                , styleInline_ (ms stageStyle)
+                ]
+                [ H.div_ [HP.id_ "sn-slide-host", HP.class_ "sn-slide-host"] []
+                , H.div_ [HP.id_ "sn-overlay-host", HP.class_ "sn-overlay-host"] []
+                , H.div_ [HP.id_ "sn-ink-layer", HP.class_ "sn-ink-layer"] []
+                , H.div_ [HP.id_ "sn-laser-dot", HP.class_ "sn-laser-dot"] []
+                ]
+            ]
+        , H.div_
+            [HP.class_ "sn-presenter-side"]
+            [ H.div_
+                [HP.class_ "sn-presenter-controls"]
+                [ H.button_ [HE.onClick (MsgShortcut ActPrevStep)] [text "‹ Prev"]
+                , H.button_ [HE.onClick (MsgShortcut ActNextStep)] [text "Next ›"]
+                , H.button_
+                    [ HP.class_ (if st.laserActive then "sn-active" else "")
+                    , HE.onClick (MsgShortcut ActToggleLaser)
+                    ]
+                    [text "Laser (l)"]
+                , H.button_
+                    [ HP.class_ (if st.inkActive then "sn-active" else "")
+                    , HE.onClick (MsgShortcut ActToggleInk)
+                    ]
+                    [text "Ink (d)"]
+                , H.button_ [HE.onClick (MsgShortcut ActClearInk)] [text "Clear Ink"]
+                ]
+            , H.div_ [HP.id_ "sn-presenter-notes", HP.class_ "sn-presenter-notes"] []
+            ]
+        ]
+
+viewRemote :: RuntimeState -> View () () RuntimeState Action
+viewRemote st =
+  H.div_
+    [HP.class_ "sn-overview"]
+    [ H.div_
+        [HP.class_ "sn-overview-header"]
+        [ H.h2_ [] [text (ms ("Remote · " <> formatHudCounter st))]
+        ]
+    , H.div_
+        [HP.class_ "sn-presenter-controls"]
+        [ H.button_ [HE.onClick (MsgShortcut ActPrevStep)] [text "‹ Prev"]
+        , H.button_ [HE.onClick (MsgShortcut ActNextStep)] [text "Next ›"]
+        , H.button_ [HE.onClick (MsgShortcut ActClearInk)] [text "Clear Ink"]
+        ]
+    , H.div_ [HP.id_ "sn-presenter-notes", HP.class_ "sn-presenter-notes"] []
+    ]
+
+formatHudCounter :: RuntimeState -> Text
+formatHudCounter st =
+  let slideNum = T.pack (show (st.slide.unSlideIndex + 1))
+      totalNum = T.pack (show (max 1 st.slideCount))
+      clicksTot = currentSlideClicks st
+   in slideNum
+        <> " / "
+        <> totalNum
+        <> if clicksTot > 0
+          then
+            " · "
+              <> T.pack (show st.click.unClickIndex)
+              <> "/"
+              <> T.pack (show clicksTot)
+          else ""
 
 viewOverview :: RuntimeState -> View () () RuntimeState Action
 viewOverview st =

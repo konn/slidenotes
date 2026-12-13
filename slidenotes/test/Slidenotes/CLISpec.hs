@@ -42,6 +42,13 @@ test_cli =
         case execParserPure defaultPrefs parserInfo ["add-widgets", "my-talk"] of
           Success cmd -> cmd @?= CmdAddWidgets "my-talk"
           other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "parses serve and export-pdf subcommands" $ do
+        case execParserPure defaultPrefs parserInfo ["serve", "slides.md", "-p", "4040"] of
+          Success cmd -> cmd @?= CmdServe "slides.md" "dist" "0.0.0.0" 4040
+          other -> assertFailure ("Expected Success, got: " <> show other)
+        case execParserPure defaultPrefs parserInfo ["export-pdf", "slides.md", "-o", "out.pdf", "--with-clicks"] of
+          Success cmd -> cmd @?= CmdExportPdf "slides.md" "out.pdf" True
+          other -> assertFailure ("Expected Success, got: " <> show other)
     , testCase "formats slide diagnostic with 1-based slide index" $
         let diag =
               CompileDiagnostic

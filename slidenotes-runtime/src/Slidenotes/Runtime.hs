@@ -11,6 +11,7 @@ module Slidenotes.Runtime
 where
 
 import Data.Maybe (fromMaybe)
+import Data.Text qualified as T
 import Miso (defaultEvents, startApp)
 import Miso.FFI (consoleError)
 import Miso.String (ms)
@@ -27,8 +28,7 @@ import Slidenotes.Runtime.Widgets
 startSlidenotes :: IO ()
 startSlidenotes = startSlidenotesWith defaultWidgetRegistry
 
--- | Boot the presentation runtime with a custom 'WidgetRegistry' (e.g. from a
--- user-authored @slidenotes-widgets@ Cabal library).
+-- | Boot the presentation runtime with a custom 'WidgetRegistry'.
 startSlidenotesWith :: WidgetRegistry -> IO ()
 startSlidenotesWith registry = do
   mRes <- readEmbeddedManifest
@@ -36,8 +36,12 @@ startSlidenotesWith registry = do
     Left err -> consoleError (ms ("slidenotes-runtime: " <> err))
     Right manifest -> do
       pool <- newWidgetHostPool
-      (vw, vh, searchStr, hashStr) <- readWindowContext
-      let (mode, mSlide, mClick) = parseQueryAndHash searchStr hashStr
+      (vw, vh, pathStr, searchStr, hashStr) <- readWindowContext
+      let (qMode, mSlide, mClick) = parseQueryAndHash searchStr hashStr
+          mode
+            | "/presenter" `T.isSuffixOf` pathStr = ModePresenter
+            | "/remote" `T.isSuffixOf` pathStr = ModeRemote
+            | otherwise = qMode
           st0 = setViewport vw vh (initialRuntimeState manifest mode)
           st1 = case (mode, mSlide, mClick) of
             (ModePrint _, _, _) -> st0

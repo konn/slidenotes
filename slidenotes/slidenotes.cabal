@@ -64,6 +64,7 @@ library
     optparse-applicative >=0.18 && <0.20,
     slidenotes-compiler >=0.1 && <0.2,
     slidenotes-core >=0.1 && <0.2,
+    slidenotes-server >=0.1 && <0.2,
     text >=2.0 && <2.2,
 
 executable slidenotes

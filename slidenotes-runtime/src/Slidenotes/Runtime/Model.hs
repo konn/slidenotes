@@ -52,6 +52,8 @@ data PrintMode
 data ViewMode
   = ModeNormal
   | ModeOverview
+  | ModePresenter
+  | ModeRemote
   | ModePrint !PrintMode
   deriving (Show, Eq)
 
@@ -189,12 +191,12 @@ jumpTo rawSlide rawClick st
       let (s', c') = clampNav st.manifest rawSlide rawClick
        in setNav s' c' StepJump st.breadcrumbs (setMode ModeNormal st)
 
--- | Toggle between 'ModeNormal' and 'ModeOverview' (no-op in 'ModePrint').
+-- | Toggle between 'ModeNormal' and 'ModeOverview' (no-op in print/presenter modes).
 toggleOverview :: RuntimeState -> RuntimeState
 toggleOverview st = case st.mode of
   ModeNormal -> setMode ModeOverview st
   ModeOverview -> setMode ModeNormal st
-  ModePrint _ -> st
+  _ -> st
 
 -- | Record updated browser viewport dimensions.
 setViewport :: Double -> Double -> RuntimeState -> RuntimeState
@@ -424,12 +426,14 @@ parseQueryAndHash
   :: Text -> Text -> (ViewMode, Maybe SlideIndex, Maybe ClickIndex)
 parseQueryAndHash rawSearch rawHash =
   let qParams = parseParams (T.dropWhile (== '?') (T.strip rawSearch))
-      mode =
-        if any (\(k, _) -> k == "print") qParams
-          then case lookup "clicks" qParams of
-            Just "steps" -> ModePrint PrintSteps
-            _ -> ModePrint PrintFinal
-          else ModeNormal
+      mode
+        | any (\(k, _) -> k == "print") qParams =
+            case lookup "clicks" qParams of
+              Just "steps" -> ModePrint PrintSteps
+              _ -> ModePrint PrintFinal
+        | any (\(k, _) -> k == "presenter") qParams = ModePresenter
+        | any (\(k, _) -> k == "remote") qParams = ModeRemote
+        | otherwise = ModeNormal
       hTrim = T.dropWhile (== '#') (T.strip rawHash)
       (mSlide, mClick) =
         case readMaybe (T.unpack hTrim) of

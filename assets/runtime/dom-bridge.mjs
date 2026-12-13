@@ -3,6 +3,156 @@
 
 const keyHandlers = new Map();
 const resizeHandlers = new Map();
+const syncHandlers = new Set();
+let syncChannel = null;
+let syncSocket = null;
+let laserEnabled = false;
+let inkEnabled = false;
+let inkColor = "#e11d48";
+let inkWidth = 3.5;
+let inkStrokesBySlide = new Map();
+let activeSlideForInk = 0;
+
+function broadcastSyncJson(jsonStr) {
+  if (syncChannel) {
+    try {
+      syncChannel.postMessage(jsonStr);
+    } catch (_e) {
+      // ignore closed channel
+    }
+  }
+  if (syncSocket && syncSocket.readyState === WebSocket.OPEN) {
+    try {
+      syncSocket.send(jsonStr);
+    } catch (_e) {
+      // ignore closed socket
+    }
+  }
+}
+
+function ensureSyncTransport() {
+  if (!syncChannel && typeof BroadcastChannel !== "undefined") {
+    syncChannel = new BroadcastChannel("slidenotes-sync");
+    syncChannel.onmessage = (ev) => {
+      const msg = typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data);
+      for (const cb of syncHandlers) cb(msg);
+    };
+  }
+  if (
+    !syncSocket &&
+    typeof WebSocket !== "undefined" &&
+    (location.protocol === "http:" || location.protocol === "https:")
+  ) {
+    const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+    try {
+      syncSocket = new WebSocket(`${wsProto}//${location.host}/ws`);
+      syncSocket.onmessage = (ev) => {
+        const msg = typeof ev.data === "string" ? ev.data : "";
+        if (msg) {
+          for (const cb of syncHandlers) cb(msg);
+        }
+      };
+      syncSocket.onerror = () => {
+        // Static servers without /ws simply rely on BroadcastChannel
+      };
+    } catch (_e) {
+      syncSocket = null;
+    }
+  }
+}
+
+function renderInkLayer(slideIdx) {
+  const host = document.getElementById("sn-ink-layer");
+  if (!host) return;
+  const strokes = inkStrokesBySlide.get(slideIdx) || [];
+  const paths = strokes
+    .map((st) => {
+      const pts = (st.points || []).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      const op = st.tool === "highlighter" ? 0.35 : 0.95;
+      return `<polyline points="${pts}" fill="none" stroke="${st.color}" stroke-width="${st.width}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>`;
+    })
+    .join("");
+  host.innerHTML = `<svg class="sn-ink-svg" viewBox="0 0 1024 576" width="1024" height="576">${paths}</svg>`;
+}
+
+function attachPointerTools() {
+  const frame = document.getElementById("sn-canvas-frame");
+  if (!frame || frame.dataset.snPointerBound === "1") return;
+  frame.dataset.snPointerBound = "1";
+
+  let drawing = false;
+  let currentPoints = [];
+
+  const getLogical = (ev) => {
+    const r = frame.getBoundingClientRect();
+    const lw = frame.offsetWidth || 1024;
+    const lh = frame.offsetHeight || 576;
+    const nx = Math.max(0, Math.min(1, (ev.clientX - r.left) / (r.width || 1)));
+    const ny = Math.max(0, Math.min(1, (ev.clientY - r.top) / (r.height || 1)));
+    return { nx, ny, x: nx * lw, y: ny * lh };
+  };
+
+  frame.addEventListener("pointermove", (ev) => {
+    const pt = getLogical(ev);
+    if (laserEnabled) {
+      const dot = document.getElementById("sn-laser-dot");
+      if (dot) {
+        dot.style.left = `${(pt.nx * 100).toFixed(2)}%`;
+        dot.style.top = `${(pt.ny * 100).toFixed(2)}%`;
+        dot.classList.add("sn-laser-on");
+      }
+      broadcastSyncJson(
+        JSON.stringify({
+          type: "laser_move",
+          payload: { active: true, position: { x: pt.nx, y: pt.ny } },
+        })
+      );
+    }
+    if (inkEnabled && drawing) {
+      currentPoints.push({ x: pt.x, y: pt.y });
+      const list = inkStrokesBySlide.get(activeSlideForInk) || [];
+      const preview = {
+        id: "live",
+        slide: activeSlideForInk,
+        tool: "pen",
+        color: inkColor,
+        width: inkWidth,
+        points: currentPoints,
+      };
+      inkStrokesBySlide.set(activeSlideForInk, [...list.filter((s) => s.id !== "live"), preview]);
+      renderInkLayer(activeSlideForInk);
+    }
+  });
+
+  frame.addEventListener("pointerdown", (ev) => {
+    if (!inkEnabled) return;
+    drawing = true;
+    const pt = getLogical(ev);
+    currentPoints = [{ x: pt.x, y: pt.y }];
+    frame.setPointerCapture(ev.pointerId);
+  });
+
+  frame.addEventListener("pointerup", () => {
+    if (!drawing) return;
+    drawing = false;
+    const list = (inkStrokesBySlide.get(activeSlideForInk) || []).filter((s) => s.id !== "live");
+    if (currentPoints.length >= 2) {
+      const stroke = {
+        id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        slide: activeSlideForInk,
+        tool: "pen",
+        color: inkColor,
+        width: inkWidth,
+        points: currentPoints,
+      };
+      list.push(stroke);
+      inkStrokesBySlide.set(activeSlideForInk, list);
+      renderInkLayer(activeSlideForInk);
+      broadcastSyncJson(JSON.stringify({ type: "ink_stroke", stroke }));
+    }
+    currentPoints = [];
+  });
+}
 
 function parseClickVisible(spec, clickIdx) {
   if (!spec) return true;
@@ -283,6 +433,9 @@ export function installSnBridge() {
       host.appendChild(tpl.content.cloneNode(true));
       renderMathIn(host, macros);
       applyClicksToRoot(host, clickIdx, dir);
+      activeSlideForInk = slideIdx;
+      renderInkLayer(slideIdx);
+      attachPointerTools();
 
       // Apply slide transition class on forward navigation
       for (const c of Array.from(host.classList)) {
@@ -483,6 +636,83 @@ export function installSnBridge() {
       if (!fn) return;
       window.removeEventListener("resize", fn);
       resizeHandlers.delete(cb);
+    },
+
+    addSyncListener(cb) {
+      ensureSyncTransport();
+      syncHandlers.add(cb);
+    },
+
+    removeSyncListener(cb) {
+      syncHandlers.delete(cb);
+    },
+
+    sendSyncJson(jsonStr) {
+      ensureSyncTransport();
+      broadcastSyncJson(jsonStr);
+    },
+
+    openPresenterWindow() {
+      const url = new URL(window.location.href);
+      url.searchParams.set("presenter", "1");
+      window.open(url.toString(), "slidenotes-presenter", "width=1200,height=780");
+    },
+
+    readNotesHtml(slideIdx) {
+      const tpl = document.querySelector(`.sn-notes-template[data-slide="${slideIdx}"]`);
+      return tpl ? tpl.innerHTML : "";
+    },
+
+    mountPresenterNotes(slideIdx) {
+      const host = document.getElementById("sn-presenter-notes");
+      if (!host) return;
+      const tpl = document.querySelector(`.sn-notes-template[data-slide="${slideIdx}"]`);
+      host.innerHTML = tpl ? tpl.innerHTML : "<p class=\"sn-muted\">No speaker notes for this slide.</p>";
+    },
+
+    setToolFlags(laserOn, inkOn) {
+      laserEnabled = Boolean(laserOn);
+      inkEnabled = Boolean(inkOn);
+      const frame = document.getElementById("sn-canvas-frame");
+      if (frame) {
+        frame.classList.toggle("sn-ink-cursor", inkEnabled);
+        frame.classList.toggle("sn-laser-cursor", laserEnabled && !inkEnabled);
+      }
+      const dot = document.getElementById("sn-laser-dot");
+      if (dot && !laserEnabled) dot.classList.remove("sn-laser-on");
+    },
+
+    applyRemoteLaser(active, nx, ny) {
+      const dot = document.getElementById("sn-laser-dot");
+      if (!dot) return;
+      if (!active) {
+        dot.classList.remove("sn-laser-on");
+      } else {
+        dot.style.left = `${(nx * 100).toFixed(2)}%`;
+        dot.style.top = `${(ny * 100).toFixed(2)}%`;
+        dot.classList.add("sn-laser-on");
+      }
+    },
+
+    applyInkStrokeJson(strokeJson) {
+      try {
+        const st = JSON.parse(strokeJson);
+        const list = inkStrokesBySlide.get(st.slide) || [];
+        list.push(st);
+        inkStrokesBySlide.set(st.slide, list);
+        if (st.slide === activeSlideForInk) renderInkLayer(st.slide);
+      } catch (_e) {
+        // ignore malformed stroke
+      }
+    },
+
+    clearInkForSlide(slideIdx) {
+      inkStrokesBySlide.delete(slideIdx);
+      if (slideIdx === activeSlideForInk) renderInkLayer(slideIdx);
+    },
+
+    reloadWindow() {
+      window.location.reload();
     },
   };
 }

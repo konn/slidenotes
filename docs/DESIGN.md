@@ -601,10 +601,10 @@ Shake orchestrates both **repository development** and **deck builds**:
 - [x] Implement `slidenotes init [--with-haskell]` and `slidenotes add-widgets` scaffolding a standard Cabal widget library (`slidenotes-widgets.cabal`, `cabal.project`, `hie.yaml`, `src/Widgets.hs`) with full HLS support.
 - [x] Implement core reusable widgets (`Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`, `EasingCurve`, `StepGraph`) and verify deterministic `MSF` stepping & `falsify` property tests.
 
-### Milestone 4 — Presenter Mode, LAN Remote, Laser, Ink & PDF Export *(In Progress)*
-- Implement `slidenotes-server` (Warp + WebSockets, live reload, LAN URL + QR code, optional ink persistence).
-- Implement Presenter View (`/presenter`), `BroadcastChannel` static sync, virtual laser pointer, and per-slide vector ink overlay (ephemeral by default; pen, highlighter, eraser, undo/redo, optional persistence).
-- Implement `?print` print mode (`--with-clicks`, `--with-notes`, `window.__slidenotesReady`) and pure-Haskell headless Chrome/Chromium CDP PDF exporter (`slidenotes export pdf`).
+### Milestone 4 — Presenter Mode, LAN Remote, Laser, Ink & PDF Export *(Complete)*
+- [x] Implement `slidenotes-server` (Warp + WebSockets, live reload, LAN URL + terminal QR code, optional ink persistence).
+- [x] Implement Presenter View (`/presenter`), LAN Remote (`/remote`), `BroadcastChannel` + WebSocket dual sync, virtual laser pointer, and per-slide vector ink overlay (ephemeral by default; pen, highlighter, eraser, undo, clear, optional persistence).
+- [x] Implement `?print` print mode (`--with-clicks`, `--with-notes`, `window.__slidenotesReady`) and pure-Haskell headless Chrome/Chromium CDP PDF exporter (`slidenotes export-pdf`).
 
 ### Milestone 5 — Authoring Agent Skill, Showcase & Polish
 - Author and bundle the distributable **`slidenotes` Authoring Agent Skill** (`skills/slidenotes/SKILL.md` + DSL/animation/widget references) for Claude Code, ChatGPT/Codex, and Antigravity, wired into `slidenotes init`.
