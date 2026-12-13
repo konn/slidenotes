@@ -52,11 +52,13 @@ instance FromJSON ClientRole where
 
 -- | Normalized slide-space coordinate guaranteed to lie in @[0, 1]^2@.
 -- Access coordinates via @OverloadedRecordDot@ (@pt.x@, @pt.y@).
+-- Intentionally does not derive 'Generic' so the @[0, 1]^2@ invariant cannot
+-- be bypassed via 'GHC.Generics.to'.
 data NormalizedPoint = NormalizedPoint
   { x :: !Double
   , y :: !Double
   }
-  deriving stock (Show, Eq, Ord, Generic)
+  deriving stock (Show, Eq, Ord)
 
 mkNormalizedPoint :: Double -> Double -> Either Text NormalizedPoint
 mkNormalizedPoint x y
