@@ -46,6 +46,12 @@ deckDocument deck =
             ! A.name "viewport"
             ! A.content "width=device-width, initial-scale=1"
           H.title (H.toHtml cfg.title)
+          H.link ! A.rel "stylesheet" ! A.href "base.css"
+          H.link ! A.rel "stylesheet" ! A.href "theme.css"
+          H.link
+            ! A.rel "stylesheet"
+            ! A.href
+              "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
           H.style ! A.id "sn-theme-vars" $
             H.preEscapedToHtml (renderThemeVarsCss cfg)
           H.style ! A.id "sn-highlight-css" $
@@ -59,6 +65,15 @@ deckDocument deck =
           mapM_ renderFragmentTemplate (Map.toAscList deck.fragments)
           H.script ! A.id "sn-manifest" ! A.type_ "application/json" $
             H.preEscapedToHtml manifestJson
+          H.script
+            ! A.defer ""
+            ! A.src
+              "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"
+            $ mempty
+          H.script
+            ! A.type_ "module"
+            ! A.src "runtime/boot.mjs"
+            $ mempty
 
 renderSlideTemplate :: CompiledSlide -> Html
 renderSlideTemplate slide = do

@@ -1,0 +1,41 @@
+/* slidenotes chalkboard theme — slate blackboard aesthetic for math & PL talks */
+
+body[data-theme="chalkboard"] {
+  --sn-outer-bg: #0e1418;
+  --sn-bg: #1b2830;
+  --sn-fg: #f1f5f2;
+  --sn-heading: #fef3c7;
+  --sn-muted: #9cb0b8;
+  --sn-border: rgba(241, 245, 242, 0.32);
+  --sn-surface: rgba(255, 255, 255, 0.05);
+  --sn-accent: #7dd3fc;
+  --sn-bullet: #fcd34d;
+  --sn-red: #fda4af;
+  --sn-blue: #7dd3fc;
+  --sn-green: #86efac;
+  --sn-amber: #fcd34d;
+  --sn-purple: #d8b4fe;
+  --sn-math-hl-bg: rgba(252, 211, 77, 0.24);
+  --sn-code-focus-bg: rgba(125, 211, 252, 0.18);
+}
+
+body[data-theme="chalkboard"] .sn-canvas-frame,
+body[data-theme="chalkboard"] .sn-print-page {
+  background:
+    radial-gradient(ellipse at 30% 20%, rgba(255, 255, 255, 0.04), transparent 60%),
+    linear-gradient(160deg, #1d2c35 0%, #162229 100%);
+  border: 6px solid #4a3728;
+}
+
+body[data-theme="chalkboard"] .sn-slide h1 {
+  border-bottom: 2px dashed rgba(254, 243, 199, 0.28);
+  padding-bottom: 8px;
+}
+
+body[data-theme="chalkboard"] .sn-layout-cover h1 {
+  border-bottom: none;
+}
+
+body[data-theme="chalkboard"] .box {
+  border-style: dashed;
+}

@@ -9,11 +9,16 @@ module Slidenotes.CLI
   )
 where
 
+import Control.Monad (when)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Options.Applicative
-import System.Directory (createDirectoryIfMissing)
+import System.Directory
+  ( copyFile
+  , createDirectoryIfMissing
+  , doesFileExist
+  )
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
@@ -25,6 +30,7 @@ import Slidenotes.Compiler
   , compileDeckFile
   )
 import Slidenotes.Core.Manifest (DeckManifest (..))
+import Slidenotes.Core.Types (DeckConfig (..))
 
 -- | Top-level CLI subcommands.
 data Command
@@ -99,6 +105,7 @@ executeCommand = \case
     createDirectoryIfMissing True outDir
     let outFile = outDir </> "index.html"
     TIO.writeFile outFile cr.html
+    bundleDeckAssets cr.manifest.config.theme outDir
     putStrLn $
       "Built "
         <> show (length cr.manifest.slides)
@@ -116,6 +123,32 @@ executeCommand = \case
 -- | Parse command-line arguments and execute the requested command.
 runCLI :: IO ()
 runCLI = execParser parserInfo >>= executeCommand
+
+bundleDeckAssets :: Text -> FilePath -> IO ()
+bundleDeckAssets themeName outDir = do
+  copyIfExists ("themes" </> "base.css") (outDir </> "base.css")
+  let chosenTheme = "themes" </> (T.unpack themeName <> ".css")
+  hasChosen <- doesFileExist chosenTheme
+  if hasChosen
+    then copyFile chosenTheme (outDir </> "theme.css")
+    else copyIfExists ("themes" </> "default.css") (outDir </> "theme.css")
+  let rtOut = outDir </> "runtime"
+  createDirectoryIfMissing True rtOut
+  copyIfExists ("assets" </> "runtime" </> "boot.mjs") (rtOut </> "boot.mjs")
+  copyIfExists
+    ("assets" </> "runtime" </> "dom-bridge.mjs")
+    (rtOut </> "dom-bridge.mjs")
+  copyIfExists
+    ("_build" </> "wasm" </> "slidenotes-runtime.wasm")
+    (rtOut </> "slidenotes-runtime.wasm")
+  copyIfExists
+    ("_build" </> "wasm" </> "ghc_wasm_jsffi.js")
+    (rtOut </> "ghc_wasm_jsffi.js")
+
+copyIfExists :: FilePath -> FilePath -> IO ()
+copyIfExists src dst = do
+  exists <- doesFileExist src
+  when exists (copyFile src dst)
 
 runCompile :: FilePath -> IO CompileResult
 runCompile mdPath = do

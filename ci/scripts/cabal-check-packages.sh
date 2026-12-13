@@ -36,7 +36,7 @@ while read -r CABAL; do
     echo ""
   } >> "${LOG_FILE}"
   popd
-done < <(find . -name '*.cabal' -not -path './dist-newstyle/*' -not -path './local-decks/*')
+done < <(find . -name '*.cabal' -not -path './dist-newstyle/*' -not -path './dist-wasm/*' -not -path './local-decks/*')
 
 if [ "${FAILS}" -gt 0 ]; then
   {

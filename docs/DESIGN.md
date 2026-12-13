@@ -589,13 +589,13 @@ Shake orchestrates both **repository development** and **deck builds**:
 - [x] Implement `slidenotes-compiler` (Pandoc parser with `markdown_in_html_blocks`, 4-level cascading list policy, list-item attribute lifting, named slots, `#fragment` references & Shake-tracked `src=` includes, internal typed IR validation & click counting, `skylighting` CSS/HTML highlighter, `.sty`/YAML macro loader, YAML/TOML config loader, and static HTML + inline manifest codegen).
 - [x] Add property-based tests (`falsify`: `slidenotes-core` JSON round-trip, click-range monotonicity, fence-aware slide splitting) and golden tests (`tasty-golden`) for Markdown → static HTML output.
 
-### Milestone 2 — Miso Wasm Runtime & Core Presentation Engine *(In Progress)*
-- Implement `slidenotes-runtime` with Miso 1.15 (native GHC HLS typechecking + `wasm32-wasi-ghc` Wasm build).
-- Hydrate prerendered slide `<template>`s & `DeckManifest`, integrate KaTeX JSFFI bridge (including `\click`, `\anim`, `\hl`, `\move`, `\mark` sub-expression macros), logical `1024×576` viewport scaling, multi-column (`.columns`/`two-cols`) & `.pin` absolute positioning, and custom keyboard shortcuts (fast repeat + `↑`/`↓` breadcrumb stack).
-- Implement slide transitions (`fade`, `swap`, `wipe-*`, `slide-*`, `push`, `zoom`, `magic-move`), per-item Keynote build animations, FLIP-based **Magic Move** transitions, and the TikZ-style SVG anchor overlay engine (`.connect`/`.arrow`/`.ring` with `.draw` path animation).
-- Ship `default`, `chalkboard`, and `slidev-compat` CSS themes.
+### Milestone 2 — Miso Wasm Runtime & Core Presentation Engine *(Complete)*
+- [x] Implement `slidenotes-runtime` with Miso 1.15 (native GHC HLS typechecking/tests + `wasm32-wasi-ghc-9.12` Wasm build + `post-link.mjs` + `wasm-opt -Oz`).
+- [x] Hydrate prerendered slide `<template>`s & `DeckManifest`, integrate KaTeX JSFFI bridge (including `\click`, `\anim`, `\hl`, `\move`, `\mark` sub-expression macros), logical `1024×576` viewport scaling, multi-column (`.columns`/`two-cols`) & `.pin` absolute positioning, and custom keyboard shortcuts (fast repeat + `↑`/`↓` breadcrumb stack).
+- [x] Implement slide transitions (`fade`, `swap`, `wipe-*`, `slide-*`, `push`, `zoom`, `magic-move`), per-item Keynote build animations, FLIP-based **Magic Move** transitions, and the TikZ-style SVG anchor overlay engine (`.connect`/`.arrow`/`.ring` with `.draw` path animation).
+- [x] Ship `default`, `chalkboard`, and `slidev-compat` CSS themes (`themes/`) and bundle themes + Wasm runtime in `slidenotes build` and `shake-slidenotes`.
 
-### Milestone 3 — Dunai FRP Layer, User Cabal Widget Libraries & Graphics Bridges
+### Milestone 3 — Dunai FRP Layer, User Cabal Widget Libraries & Graphics Bridges *(Next)*
 - Implement `slidenotes-frp` (`WidgetFrame` including measured `anchors :: Map Text Rect`, `stepProgress`, forward-ease/backward-snap invariant, Reanimate-like time combinators, `ThemePalette` binding).
 - Implement `msfCanvasComponent` & `msfSvgComponent` in `slidenotes-runtime` using `Miso.Canvas` and `Miso.Subscription.RAF`, plus slot/overlay injection into widgets.
 - Add `diagrams` (Canvas 2D & SVG) and `Rasterific` rendering bridges.

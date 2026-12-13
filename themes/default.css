@@ -1,0 +1,60 @@
+/* slidenotes default theme — crisp light/dark-aware academic & engineering deck */
+
+body[data-theme="default"] {
+  --sn-outer-bg: #0f172a;
+  --sn-bg: #ffffff;
+  --sn-fg: #0f172a;
+  --sn-heading: #0f172a;
+  --sn-muted: #64748b;
+  --sn-border: #cbd5e1;
+  --sn-surface: #f8fafc;
+  --sn-accent: #2563eb;
+  --sn-bullet: #2563eb;
+  --sn-red: #e11d48;
+  --sn-blue: #2563eb;
+  --sn-green: #16a34a;
+  --sn-amber: #d97706;
+  --sn-purple: #7c3aed;
+  --sn-math-hl-bg: rgba(250, 204, 21, 0.35);
+  --sn-code-focus-bg: rgba(37, 99, 235, 0.14);
+}
+
+body[data-theme="default"][data-color-schema="dark"] {
+  --sn-outer-bg: #020617;
+  --sn-bg: #0f172a;
+  --sn-fg: #f1f5f9;
+  --sn-heading: #f8fafc;
+  --sn-muted: #94a3b8;
+  --sn-border: #334155;
+  --sn-surface: #1e293b;
+  --sn-accent: #38bdf8;
+  --sn-bullet: #38bdf8;
+  --sn-red: #fb7185;
+  --sn-blue: #60a5fa;
+  --sn-green: #4ade80;
+  --sn-amber: #fbbf24;
+  --sn-purple: #c084fc;
+  --sn-math-hl-bg: rgba(250, 204, 21, 0.25);
+  --sn-code-focus-bg: rgba(56, 189, 248, 0.2);
+}
+
+@media (prefers-color-scheme: dark) {
+  body[data-theme="default"][data-color-schema="auto"] {
+    --sn-outer-bg: #020617;
+    --sn-bg: #0f172a;
+    --sn-fg: #f1f5f9;
+    --sn-heading: #f8fafc;
+    --sn-muted: #94a3b8;
+    --sn-border: #334155;
+    --sn-surface: #1e293b;
+    --sn-accent: #38bdf8;
+    --sn-bullet: #38bdf8;
+    --sn-red: #fb7185;
+    --sn-blue: #60a5fa;
+    --sn-green: #4ade80;
+    --sn-amber: #fbbf24;
+    --sn-purple: #c084fc;
+    --sn-math-hl-bg: rgba(250, 204, 21, 0.25);
+    --sn-code-focus-bg: rgba(56, 189, 248, 0.2);
+  }
+}

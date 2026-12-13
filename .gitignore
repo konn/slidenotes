@@ -196,6 +196,7 @@ CLAUDE.local.md
 local-decks/
 workspace
 
-# Shake build metadata
+# Shake build metadata & Wasm staging
 _shake/
 .shake/
+_build/

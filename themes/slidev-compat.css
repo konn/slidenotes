@@ -1,0 +1,25 @@
+/* Slidev theme compatibility adapter — maps --slidev-* variables to --sn-* tokens */
+
+body[data-theme="slidev-compat"],
+.slidev-compat {
+  --sn-accent: var(--slidev-theme-primary, #2563eb);
+  --sn-bullet: var(--slidev-theme-primary, #2563eb);
+  --sn-bg: var(--slidev-slide-container-background, #ffffff);
+  --sn-fg: var(--slidev-theme-text, #1e293b);
+  --sn-heading: var(--slidev-theme-heading, var(--sn-fg));
+  --sn-font-sans: var(--slidev-theme-font-sans, Inter, system-ui, sans-serif);
+  --sn-font-serif: var(--slidev-theme-font-serif, Georgia, serif);
+  --sn-font-mono: var(--slidev-theme-font-mono, JetBrains Mono, monospace);
+}
+
+/* Common Slidev utility layout aliases */
+.slidev-layout {
+  width: 100%;
+  height: 100%;
+}
+
+.slidev-layout.two-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sn-col-gap, 28px);
+}
