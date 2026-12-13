@@ -1,0 +1,2 @@
+import: ./cabal-common.project
+packages: */*.cabal

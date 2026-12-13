@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="slidenotes icon">
+  <defs>
+    <linearGradient id="sn-accent" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6C4CF6"/>
+      <stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+    <linearGradient id="sn-bg" x1="6" y1="10" x2="58" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D1A2E"/>
+      <stop offset="100%" stop-color="#272242"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Back slide card (stacked deck motif) -->
+  <rect x="10" y="7" width="44" height="32" rx="6" fill="#6C4CF6" fill-opacity="0.22" stroke="#8B72F8" stroke-opacity="0.55" stroke-width="1.5"/>
+
+  <!-- Front 16:10 slide frame -->
+  <rect x="6" y="14" width="52" height="38" rx="6.5" fill="url(#sn-bg)" stroke="url(#sn-accent)" stroke-width="2.4"/>
+
+  <!-- Semantic bracket inner rails: ⟦ ... ⟧ -->
+  <line x1="12.5" y1="20" x2="12.5" y2="46" stroke="url(#sn-accent)" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="51.5" y1="20" x2="51.5" y2="46" stroke="url(#sn-accent)" stroke-width="2.1" stroke-linecap="round"/>
+
+  <!-- Geometric Lambda (λ) -->
+  <path d="M22.5 22 L27 22 L38 44 M31.2 30.8 L22.2 44" fill="none" stroke="#F8FAFC" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Subtle speaker-note indicator dots / lines on the right -->
+  <line x1="41.5" y1="25" x2="46.5" y2="25" stroke="#5EEAD4" stroke-width="2.2" stroke-linecap="round"/>
+  <line x1="41.5" y1="31" x2="46.5" y2="31" stroke="#A78BFA" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="44" cy="41.5" r="2" fill="#FDE047"/>
+</svg>

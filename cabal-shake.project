@@ -1,0 +1,9 @@
+import: ./cabal-common.project
+
+packages:
+  slidenotes-core/*.cabal
+  slidenotes-compiler/*.cabal
+  shake-slidenotes/*.cabal
+
+tests: False
+benchmarks: False

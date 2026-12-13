@@ -1,0 +1,17 @@
+{
+  "emeraldwalk.runonsave": {
+    "commands": [
+      {
+        "cmd": "find . -not -path '**/dist-newstyle/**' -and \\( -name '*.cabal' -or -name 'cabal*.project*' \\) -exec cabal-gild --io {} \\;",
+        "isAsync": true,
+        "match": "(\\.cabal|\\.l?hs|cabal.*\\.project.*)$"
+      }
+    ]
+  },
+  "files.associations": {
+    "cabal*.project*": "cabal"
+  },
+  "haskell.formattingProvider": "none",
+  "haskell.sessionLoading": "multipleComponents",
+  "haskell.plugin.rename.config.crossModule": true
+}

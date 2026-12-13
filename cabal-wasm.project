@@ -1,0 +1,10 @@
+import: ./cabal-common.project
+
+with-compiler: wasm32-wasi-ghc
+with-hc-pkg: wasm32-wasi-ghc-pkg
+
+packages:
+  slidenotes-core/*.cabal
+
+tests: False
+benchmarks: False

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 84" width="330" height="84" role="img" aria-label="slidenotes">
+  <defs>
+    <linearGradient id="sn-accent-light" x1="10" y1="12" x2="78" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B3DF5"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="sn-lambda-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5B3DF5"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Emblem: stacked slide deck with ⟦ λ ⟧ denotation brackets -->
+  <g transform="translate(10, 12)">
+    <!-- Back card -->
+    <rect x="9" y="2" width="54" height="38" rx="6.5" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1.8"/>
+    <!-- Front slide frame -->
+    <rect x="4" y="10" width="64" height="46" rx="7.5" fill="#FFFFFF" stroke="url(#sn-accent-light)" stroke-width="2.6"/>
+    <!-- Double-bracket semantic rails ⟦ ... ⟧ -->
+    <line x1="12" y1="17.5" x2="12" y2="48.5" stroke="url(#sn-accent-light)" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="60" y1="17.5" x2="60" y2="48.5" stroke="url(#sn-accent-light)" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- Geometric λ -->
+    <path d="M24 20 L29.5 20 L42.5 46 M34.4 30.8 L23.8 46" fill="none" stroke="#1E1B2E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Minimal slide-note lines + laser accent dot -->
+    <line x1="47.5" y1="23.5" x2="53.5" y2="23.5" stroke="#0D9488" stroke-width="2.4" stroke-linecap="round"/>
+    <line x1="47.5" y1="30.5" x2="53.5" y2="30.5" stroke="#7C63F5" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="50.5" cy="42.5" r="2.3" fill="#F59E0B"/>
+  </g>
+
+  <!-- Wordmark: sλidenotes -->
+  <text
+    x="96"
+    y="59"
+    font-family="'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    font-size="44"
+    letter-spacing="-0.8">
+    <tspan font-weight="700" fill="#1E1B2E">s</tspan><tspan font-weight="700" fill="url(#sn-lambda-light)">λ</tspan><tspan font-weight="700" fill="#1E1B2E">i</tspan><tspan font-weight="600" fill="#433D60">denotes</tspan>
+  </text>
+</svg>

@@ -1,0 +1,4 @@
+# Tilia Haskell formatter configuration (migrated from fourmolu.yaml)
+indentation = 2
+leading-commas = true
+leading-arrows = true
