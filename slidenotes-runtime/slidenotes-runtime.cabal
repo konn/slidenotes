@@ -70,6 +70,7 @@ library
     aeson >=2.2 && <2.3,
     bytestring >=0.11 && <0.13,
     containers >=0.6 && <0.9,
+    lucid2 >=0.0.2022 && <0.1,
     miso >=1.15 && <1.16,
     slidenotes-core >=0.1 && <0.2,
     slidenotes-frp >=0.1 && <0.2,
@@ -89,9 +90,13 @@ executable slidenotes-runtime
       "-optl-Wl,--export=hs_start"
   else
     ghc-options:
+      -fplugin=GHC.Wasm.FFI.Plugin
       -threaded
       -rtsopts
       -with-rtsopts=-N
+
+    build-depends:
+      ghc-wasm-compat >=0.1 && <0.2
 
   build-depends:
     slidenotes-runtime

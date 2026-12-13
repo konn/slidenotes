@@ -1,6 +1,8 @@
 -- | Built-in reusable declarative & Dunai FRP presentation widgets shipped
 -- with @slidenotes@ (@Box@, @Callout@, @Agenda@, @DerivationTree@, @CodeTrace@,
 -- @StepTable@, @EasingCurve@, and @StepGraph@).
+-- All HTML markup is built via @lucid2@ and vector animations via @diagrams-lib@
+-- + @diagrams-svg@ (zero raw HTML/SVG string concatenation).
 module Slidenotes.FRP.Widgets
   ( WidgetFactory
   , WidgetRegistry
@@ -24,11 +26,23 @@ import Data.Maybe (fromMaybe)
 import Data.MonadicStreamFunction (arr)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Diagrams.Prelude ((#))
+import Diagrams.Prelude qualified as D
+import Graphics.Svg ((<<-))
+import Graphics.Svg qualified as Svg
+import Lucid (Html)
+import Lucid qualified as L
+import Lucid.Base (makeAttributes)
 import Text.Read (readMaybe)
 
-import Slidenotes.Core.Geometry (Point (..))
 import Slidenotes.FRP.Easing (Easing, easeOutCubic, lerp, parseEasing)
 import Slidenotes.FRP.Scene
+  ( SlideDiagram
+  , parseCssColour
+  , renderDiagramCanvas
+  , renderHtml
+  , svgToHtml
+  )
 import Slidenotes.FRP.StepCanvas (stepValue)
 import Slidenotes.FRP.Types
   ( ThemePalette (..)
@@ -63,86 +77,65 @@ lookupWidget = Map.lookup
 
 -- | Built-in semantic container widget.
 renderBoxWidget :: WidgetProps -> WidgetFrame -> Text
-renderBoxWidget wp _frame =
-  let colorCls =
-        maybe "" (\c -> " " <> escapeAttr c) (Map.lookup "color" wp.props)
-      labelHtml = case Map.lookup "label" wp.props of
-        Nothing -> ""
-        Just lbl -> "<div class=\"sn-box-label\">" <> escapeHtml lbl <> "</div>"
+renderBoxWidget wp _frame = renderHtml $ do
+  let colorCls = maybe "" (" " <>) (Map.lookup "color" wp.props)
       body = fromMaybe "" (Map.lookup "default" wp.slots)
-   in "<div class=\"box sn-w-box"
-        <> colorCls
-        <> "\">"
-        <> labelHtml
-        <> body
-        <> "</div>"
+  L.div_ [L.class_ ("box sn-w-box" <> colorCls)] $ do
+    case Map.lookup "label" wp.props of
+      Nothing -> pure ()
+      Just lbl -> L.div_ [L.class_ "sn-box-label"] (L.toHtml lbl)
+    L.toHtmlRaw body
 
 -- | Built-in callout bubble widget.
 renderCalloutWidget :: WidgetProps -> WidgetFrame -> Text
-renderCalloutWidget wp _frame =
+renderCalloutWidget wp _frame = renderHtml $ do
   let tailDir = fromMaybe "left" (Map.lookup "tail" wp.props)
       body = fromMaybe "" (Map.lookup "default" wp.slots)
-   in "<div class=\"callout sn-w-callout sn-tail-"
-        <> escapeAttr tailDir
-        <> "\">"
-        <> body
-        <> "</div>"
+  L.div_
+    [L.class_ ("callout sn-w-callout sn-tail-" <> tailDir)]
+    (L.toHtmlRaw body)
 
 -- | Built-in agenda / table-of-contents highlight widget.
 renderAgendaWidget :: WidgetProps -> WidgetFrame -> Text
-renderAgendaWidget wp frame =
+renderAgendaWidget wp frame = renderHtml $ do
   let active =
         fromMaybe
           frame.click
           (Map.lookup "current" wp.props >>= readMaybe . T.unpack)
       body = fromMaybe "" (Map.lookup "default" wp.slots)
-   in "<div class=\"sn-w-agenda\" data-active=\""
-        <> T.pack (show active)
-        <> "\">"
-        <> body
-        <> "</div>"
+  L.div_
+    [ L.class_ "sn-w-agenda"
+    , makeAttributes "data-active" (T.pack (show active))
+    ]
+    (L.toHtmlRaw body)
 
 -- | Built-in inference-rule / derivation tree widget.
 renderDerivationTreeWidget :: WidgetProps -> WidgetFrame -> Text
-renderDerivationTreeWidget wp _frame =
+renderDerivationTreeWidget wp _frame = renderHtml $ do
   let premises =
         case Map.lookup "premises" wp.props of
-          Just raw -> map T.strip (T.splitOn "|" raw)
+          Just raw -> filter (not . T.null) (map T.strip (T.splitOn "|" raw))
           Nothing -> []
-      conclusion =
-        fromMaybe
-          (fromMaybe "" (Map.lookup "default" wp.slots))
-          (fmap renderMathOrText (Map.lookup "conclusion" wp.props))
-      ruleName =
-        maybe
-          ""
-          (\r -> "<span class=\"sn-deriv-rule\">" <> escapeHtml r <> "</span>")
-          (Map.lookup "rule" wp.props)
-      premHtml =
-        T.concat
-          [ "<span class=\"sn-deriv-premise\">"
-              <> renderMathOrText p
-              <> "</span>"
-          | p <- premises
-          , not (T.null p)
-          ]
-   in "<div class=\"sn-w-derivation\">"
-        <> "<div class=\"sn-deriv-premises\">"
-        <> premHtml
-        <> "</div>"
-        <> "<div class=\"sn-deriv-bar-row\"><hr class=\"sn-deriv-bar\"/>"
-        <> ruleName
-        <> "</div>"
-        <> "<div class=\"sn-deriv-conclusion\">"
-        <> conclusion
-        <> "</div></div>"
+      conclusionHtml :: Html ()
+      conclusionHtml = case Map.lookup "conclusion" wp.props of
+        Just c -> mathSpan c
+        Nothing -> L.toHtmlRaw (fromMaybe "" (Map.lookup "default" wp.slots))
+  L.div_ [L.class_ "sn-w-derivation"] $ do
+    L.div_ [L.class_ "sn-deriv-premises"] $
+      mapM_ (\p -> L.span_ [L.class_ "sn-deriv-premise"] (mathSpan p)) premises
+    L.div_ [L.class_ "sn-deriv-bar-row"] $ do
+      L.hr_ [L.class_ "sn-deriv-bar"]
+      case Map.lookup "rule" wp.props of
+        Nothing -> pure ()
+        Just r -> L.span_ [L.class_ "sn-deriv-rule"] (L.toHtml r)
+    L.div_ [L.class_ "sn-deriv-conclusion"] conclusionHtml
   where
-    renderMathOrText t =
-      "<span class=\"sn-math sn-math-inline\">" <> escapeHtml t <> "</span>"
+    mathSpan :: Text -> Html ()
+    mathSpan t = L.span_ [L.class_ "sn-math sn-math-inline"] (L.toHtml t)
 
 -- | Built-in stepped code/state trace widget.
 renderCodeTraceWidget :: WidgetProps -> WidgetFrame -> Text
-renderCodeTraceWidget wp frame =
+renderCodeTraceWidget wp frame = renderHtml $ do
   let statesRaw = fromMaybe "" (Map.lookup "states" wp.props)
       steps = filter (not . T.null) (map T.strip (T.splitOn "|" statesRaw))
       stepIdx = max 0 (min (max 0 (length steps - 1)) frame.click)
@@ -150,29 +143,28 @@ renderCodeTraceWidget wp frame =
         (s : _) -> s
         [] -> "step " <> T.pack (show frame.click)
       body = fromMaybe "" (Map.lookup "default" wp.slots)
-   in "<div class=\"sn-w-codetrace\">"
-        <> "<div class=\"sn-codetrace-code\">"
-        <> body
-        <> "</div>"
-        <> "<div class=\"sn-codetrace-state\"><span class=\"sn-codetrace-badge\">step "
-        <> T.pack (show frame.click)
-        <> "</span> <code>"
-        <> escapeHtml activeState
-        <> "</code></div></div>"
+  L.div_ [L.class_ "sn-w-codetrace"] $ do
+    L.div_ [L.class_ "sn-codetrace-code"] (L.toHtmlRaw body)
+    L.div_ [L.class_ "sn-codetrace-state"] $ do
+      L.span_
+        [L.class_ "sn-codetrace-badge"]
+        (L.toHtml ("step " <> T.pack (show frame.click)))
+      " "
+      L.code_ (L.toHtml activeState)
 
 -- | Built-in progressive table widget.
 renderStepTableWidget :: WidgetProps -> WidgetFrame -> Text
-renderStepTableWidget wp frame =
+renderStepTableWidget wp frame = renderHtml $ do
   let body = fromMaybe "" (Map.lookup "default" wp.slots)
-   in "<div class=\"sn-w-steptable\" data-step=\""
-        <> T.pack (show frame.click)
-        <> "\">"
-        <> body
-        <> "</div>"
+  L.div_
+    [ L.class_ "sn-w-steptable"
+    , makeAttributes "data-step" (T.pack (show frame.click))
+    ]
+    (L.toHtmlRaw body)
 
--- | Live Dunai FRP 'StepCanvas' widget illustrating smooth forward easing vs.
--- instant backward/jump snapping along an easing curve.
-easingCurveMSF :: Double -> Easing -> Text -> WidgetMSF Scene
+-- | Live Dunai FRP 'StepCanvas' diagram illustrating smooth forward easing vs.
+-- instant backward/jump snapping along an easing curve, built with @diagrams-lib@.
+easingCurveMSF :: Double -> Easing -> Text -> WidgetMSF SlideDiagram
 easingCurveMSF durSec easeFn easeName =
   stepValue
     durSec
@@ -188,37 +180,41 @@ easingCurveMSF durSec easeFn easeName =
           plotW = w - 2 * padX
           plotH = h - 2 * padY
           pal = frame.palette
-          toPt u v = Point{x = padX + u * plotW, y = padY + (1 - v) * plotH}
+          toP u v = D.p2 (padX + u * plotW, -(padY + (1 - v) * plotH))
           samples =
-            [ let u = fromIntegral i / 40 in toPt u (easeFn u)
+            [ let u = fromIntegral i / 40 in toP u (easeFn u)
             | i <- [0 :: Int .. 40]
             ]
-          dotPt = toPt t (easeFn t)
+          dotPt = toP t (easeFn t)
           axes =
-            withStroke pal.border
-              $ withStrokeWidth 1.5
-              $ line (toPt 0 0) (toPt 1 0) <> line (toPt 0 0) (toPt 0 1)
+            ( D.fromVertices [toP 0 0, toP 1 0]
+                <> D.fromVertices [toP 0 0, toP 0 1]
+            )
+              # D.lc (parseCssColour pal.border)
+              # D.lwL 1.5
           curve =
-            withStroke pal.accent
-              $ withStrokeWidth 3
-              $ polyline samples
+            D.fromVertices samples
+              # D.lc (parseCssColour pal.accent)
+              # D.lwL 3
           guide =
-            withStroke pal.muted
-              $ withStrokeWidth 1.2
-              $ withDash "4 4"
-              $ line (toPt t 0) dotPt <> line (toPt 0 (easeFn t)) dotPt
+            ( D.fromVertices [toP t 0, dotPt]
+                <> D.fromVertices [toP 0 (easeFn t), dotPt]
+            )
+              # D.lc (parseCssColour pal.muted)
+              # D.lwL 1.2
+              # D.dashingL [4, 4] 0
           dot =
-            withFill pal.red
-              $ withStroke pal.bg
-              $ withStrokeWidth 2
-              $ circle dotPt 7
+            D.circle 7
+              # D.fc (parseCssColour pal.red)
+              # D.lc (parseCssColour pal.bg)
+              # D.lwL 2
+              # D.moveTo dotPt
           titleLbl =
-            withStroke pal.muted
-              $ withFontSize 13
-              $ label
-                (Point{x = padX + plotW / 2, y = 14})
-                ("Dunai StepCanvas · " <> easeName)
-       in axes <> guide <> curve <> dot <> titleLbl
+            D.text (T.unpack ("Dunai StepCanvas · " <> easeName))
+              # D.fontSizeL 13
+              # D.fc (parseCssColour pal.muted)
+              # D.moveTo (D.p2 (padX + plotW / 2, -14))
+       in dot <> curve <> guide <> axes <> titleLbl
 
 easingCurveWidget :: WidgetProps -> WidgetMSF Text
 easingCurveWidget wp =
@@ -228,18 +224,23 @@ easingCurveWidget wp =
         fromMaybe 0.65 (Map.lookup "dur" wp.props >>= readMaybe . T.unpack)
       caption = fromMaybe "" (Map.lookup "caption" wp.slots)
    in easingCurveMSF durSec easeFn easeName
-        `pairWithFrame` ( \sc fr ->
-                            "<div class=\"sn-w-easing\">"
-                              <> renderSceneSvg
-                                (max 240 fr.width)
-                                (max 140 fr.height)
-                                sc
-                              <> caption
-                              <> "</div>"
+        `pairWithFrame` ( \dia fr ->
+                            let w = max 240 fr.width
+                                h = max 140 fr.height
+                                svgEl =
+                                  renderDiagramCanvas
+                                    w
+                                    h
+                                    [Svg.Class_ <<- "sn-frp-svg"]
+                                    dia
+                             in renderHtml $
+                                  L.div_ [L.class_ "sn-w-easing"] $ do
+                                    svgToHtml svgEl
+                                    L.toHtmlRaw caption
                         )
 
--- | Live Dunai FRP 3-step directed graph morphing widget.
-stepGraphMSF :: WidgetMSF Scene
+-- | Live Dunai FRP 3-step directed graph morphing diagram built with @diagrams-lib@.
+stepGraphMSF :: WidgetMSF SlideDiagram
 stepGraphMSF =
   stepValue 0.55 easeOutCubic (\c -> fromIntegral (max 0 (min 2 c)))
     `pairWithFrame` buildGraph
@@ -250,56 +251,58 @@ stepGraphMSF =
           pal = frame.palette
           t1 = max 0 (min 1 p)
           t2 = max 0 (min 1 (p - 1))
-          pA = Point{x = w * 0.2, y = h * 0.5}
+          pA = D.p2 (w * 0.2, -(h * 0.5))
           pB =
-            Point
-              { x = lerp (w * 0.35) (w * 0.5) t1
-              , y = lerp (h * 0.5) (h * 0.28) t1
-              }
+            D.p2 (lerp (w * 0.35) (w * 0.5) t1, -(lerp (h * 0.5) (h * 0.28) t1))
           pC =
-            Point
-              { x = lerp (w * 0.5) (w * 0.8) t2
-              , y = lerp (h * 0.28) (h * 0.58) t2
+            D.p2 (lerp (w * 0.5) (w * 0.8) t2, -(lerp (h * 0.28) (h * 0.58) t2))
+          arrOpts col =
+            D.with
+              { D._headLength = D.local 10
+              , D._headGap = D.local 24
+              , D._tailGap = D.local 24
+              , D._shaftStyle = mempty # D.lc col # D.lwL 2.5
+              , D._headStyle = mempty # D.fc col # D.lc col
               }
           edge1 =
-            withOpacity t1
-              $ withStroke pal.accent
-              $ withStrokeWidth 2.5
-              $ arrow pA pB
+            D.arrowBetween' (arrOpts (parseCssColour pal.accent)) pA pB
+              # D.opacity t1
           edge2 =
-            withOpacity t2
-              $ withStroke pal.green
-              $ withStrokeWidth 2.5
-              $ arrow pB pC
+            D.arrowBetween' (arrOpts (parseCssColour pal.green)) pB pC
+              # D.opacity t2
           node col pt txt op =
-            withOpacity op $
-              ( withFill pal.surface
-                  $ withStroke col
-                  $ withStrokeWidth 2.5
-                  $ circle pt 22
-              )
-                <> (withFill pal.fg $ withFontSize 14 $ label pt txt)
-       in edge1
-            <> edge2
-            <> node pal.blue pA "MD" 1
+            ( D.text (T.unpack txt)
+                  # D.fontSizeL 13
+                  # D.fc (parseCssColour pal.fg)
+                <> D.circle 22
+                  # D.fc (parseCssColour pal.surface)
+                  # D.lc (parseCssColour col)
+                  # D.lwL 2.5
+            )
+              # D.moveTo pt
+              # D.opacity op
+       in node pal.blue pA "MD" 1
             <> node pal.accent pB "IR" (0.25 + 0.75 * t1)
             <> node pal.green pC "Wasm" (0.15 + 0.85 * t2)
+            <> edge1
+            <> edge2
 
 stepGraphWidget :: WidgetProps -> WidgetMSF Text
 stepGraphWidget _wp =
   stepGraphMSF
-    `pairWithFrame` ( \sc fr ->
-                        renderSceneSvg (max 280 fr.width) (max 160 fr.height) sc
+    `pairWithFrame` ( \dia fr ->
+                        let w = max 280 fr.width
+                            h = max 160 fr.height
+                         in renderHtml
+                              ( svgToHtml
+                                  ( renderDiagramCanvas
+                                      w
+                                      h
+                                      [Svg.Class_ <<- "sn-frp-svg"]
+                                      dia
+                                  )
+                              )
                     )
 
 pairWithFrame :: WidgetMSF a -> (a -> WidgetFrame -> b) -> WidgetMSF b
 pairWithFrame msf f = (msf &&& arr id) >>> arr (uncurry f)
-
-escapeHtml :: Text -> Text
-escapeHtml =
-  T.replace "&" "&amp;"
-    . T.replace "<" "&lt;"
-    . T.replace ">" "&gt;"
-
-escapeAttr :: Text -> Text
-escapeAttr = T.replace "\"" "&quot;" . escapeHtml

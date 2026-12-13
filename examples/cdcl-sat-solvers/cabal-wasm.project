@@ -7,9 +7,16 @@ packages:
   ../../slidenotes-frp/slidenotes-frp.cabal
   ../../slidenotes-runtime/slidenotes-runtime.cabal
 
+source-repository-package
+  type: git
+  location: https://github.com/konn/ghc-wasm-earthly.git
+  tag: e54c68f204b67507a757bcf7fe163b92bfc39805
+  subdir: ghc-wasm-compat
+
 tests: False
 benchmarks: False
 write-ghc-environment-files: never
 
 package *
   documentation: False
+  shared: True

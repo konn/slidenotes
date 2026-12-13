@@ -1,7 +1,10 @@
 {-# LANGUAGE DeriveGeneric, DerivingStrategies #-}
 
 -- | Custom interactive Dunai FRP widgets for the CDCL SAT Solver lecture deck.
--- Built as an independent deck-local Cabal library consuming @slidenotes-frp@.
+-- All vector figures (implication graphs, cuts, 1-UIP resolution graph, 4×4
+-- Sudoku grid) are constructed with @diagrams-lib@ + @diagrams-svg@,
+-- interactive hoverable AST nodes with typed @svg-builder@, and all HTML
+-- controls/cards with @lucid2@ (zero raw HTML/SVG string concatenation).
 module CDCL.Widgets
   ( -- * Implication Graph & Cut Validation
     ImplicationNode (..)
@@ -26,6 +29,9 @@ module CDCL.Widgets
   )
 where
 
+import           Data.Colour                (Colour)
+import           Data.Colour.SRGB           (sRGB24)
+import           Data.List                  (intersperse)
 import           Data.Map.Strict            (Map)
 import qualified Data.Map.Strict            as Map
 import           Data.MonadicStreamFunction (arr)
@@ -33,10 +39,19 @@ import           Data.Set                   (Set)
 import qualified Data.Set                   as Set
 import           Data.Text                  (Text)
 import qualified Data.Text                  as T
+import           Diagrams.Prelude           ((#))
+import qualified Diagrams.Prelude           as D
 import           GHC.Generics               (Generic)
+import           Graphics.Svg               ((<<-))
+import qualified Graphics.Svg               as Svg
+import           Lucid                      (Html)
+import qualified Lucid                      as L
+import           Lucid.Base                 (makeAttributes)
 import           Numeric                    (showFFloat)
 
 import Slidenotes.Core.Geometry  (Point (..))
+import Slidenotes.FRP.Scene      (SlideDiagram, parseCssColour,
+                                  renderDiagramCanvas, renderHtml, svgToHtml)
 import Slidenotes.FRP.StepCanvas (statefulWidget)
 import Slidenotes.FRP.Types      (ThemePalette (..), WidgetEvent (..),
                                   WidgetFrame (..), WidgetMSF, WidgetProps (..))
@@ -356,7 +371,8 @@ data CutDemoState = CutDemoState
   }
   deriving stock (Show, Eq)
 
--- | Interactive freehand implication-graph Cut playground.
+-- | Interactive freehand implication-graph Cut playground built with
+-- @diagrams-lib@ + @diagrams-svg@ + @lucid2@.
 cdclCutDemoMSF :: WidgetProps -> WidgetMSF Text
 cdclCutDemoMSF wp =
   let initialPreset = Map.lookup "preset" wp.props
@@ -376,7 +392,7 @@ cdclCutDemoMSF wp =
           }
    in statefulWidget initSt $ \frame st0 ->
         let st1 = foldl applyCutEvent st0 frame.events
-         in (renderCutDemo frame.palette st1, st1)
+         in (renderHtml (renderCutDemoHtml frame.palette st1), st1)
 
 applyCutEvent :: CutDemoState -> WidgetEvent -> CutDemoState
 applyCutEvent st = \case
@@ -400,31 +416,81 @@ applyCutEvent st = \case
     _             -> st
   WEHover _ -> st
 
-renderCutDemo :: ThemePalette -> CutDemoState -> Text
-renderCutDemo pal st =
+renderCutDemoHtml :: ThemePalette -> CutDemoState -> Html ()
+renderCutDemoHtml pal st = do
   let verdict = judgeImplicationCut st.stroke
-      (reasonSet, conflictSet, frontierSet, crossingSet, backwardSet) =
-        case verdict of
-          CutValid ca ->
-            ( Set.fromList ca.reasonNodes
-            , Set.fromList ca.conflictNodes
-            , Set.fromList ca.frontierNodes
-            , Set.fromList ca.crossingEdges
-            , Set.empty
-            )
-          CutInvalid (CutHasBackwardEdge bads) ->
-            (Set.empty, Set.empty, Set.empty, Set.empty, Set.fromList bads)
-          _ -> (Set.empty, Set.empty, Set.empty, Set.empty, Set.empty)
-      strokeColor = case verdict of
+      dia = buildCutDiagram pal st.stroke verdict
+      svgEl =
+        renderDiagramCanvas
+          640
+          310
+          [ Svg.Class_ <<- "sn-cdcl-svg sn-cdcl-drawable"
+          , Svg.makeAttribute "data-sn-canvas" "1"
+          , Svg.makeAttribute "role" "img"
+          , Svg.makeAttribute "aria-label" "CDCL 含意グラフ カット実験"
+          ]
+          dia
+  L.div_ [L.class_ "sn-cdcl-widget sn-cdcl-cut-demo"] $ do
+    L.div_ [L.class_ "sn-cdcl-toolbar"] $ do
+      L.span_ [L.class_ "sn-cdcl-hint"] "ドラッグで自由にカットを描画 / プリセット:"
+      L.div_ [L.class_ "sn-cdcl-btn-group"] $ do
+        presetBtn "A" "Cut A"
+        presetBtn "B" "Cut B (非UIP)"
+        presetBtn "2UIP" "2-UIP (7)"
+        presetBtn "C" "Cut C (1-UIP)"
+        L.button_
+          [ L.type_ "button"
+          , L.class_ "sn-w-btn sn-btn-ghost"
+          , makeAttributes "data-sn-action" "clear"
+          ]
+          "クリア"
+    svgToHtml svgEl
+    renderCutVerdictCard verdict
+  where
+    presetBtn :: Text -> Text -> Html ()
+    presetBtn key lbl =
+      let activeCls =
+            if st.activePreset == Just key then " sn-btn-active" else ""
+       in L.button_
+            [ L.type_ "button"
+            , L.class_ ("sn-w-btn" <> activeCls)
+            , makeAttributes "data-sn-action" ("preset-" <> key)
+            ]
+            (L.toHtml lbl)
+
+buildCutDiagram :: ThemePalette -> [Point] -> CutVerdict -> SlideDiagram
+buildCutDiagram pal strokePts verdict =
+  let (conflictSet, frontierSet, crossingSet, backwardSet) = case verdict of
+        CutValid ca ->
+          ( Set.fromList ca.conflictNodes
+          , Set.fromList ca.frontierNodes
+          , Set.fromList ca.crossingEdges
+          , Set.empty
+          )
+        CutInvalid (CutHasBackwardEdge bads) ->
+          (Set.empty, Set.empty, Set.empty, Set.fromList bads)
+        _ -> (Set.empty, Set.empty, Set.empty, Set.empty)
+      strokeCol = case verdict of
         CutValid ca
-          | ca.isFirstUIP -> pal.green
-          | ca.isAsserting -> pal.purple
-          | otherwise -> pal.amber
-        CutInvalid _ -> pal.red
-        _ -> pal.purple
-      svgEdges =
-        T.concat
-          [ renderGraphEdge
+          | ca.isFirstUIP -> parseCssColour pal.green
+          | ca.isAsserting -> parseCssColour pal.purple
+          | otherwise -> parseCssColour pal.amber
+        CutInvalid _ -> parseCssColour pal.red
+        _ -> parseCssColour pal.purple
+      bgFrame =
+        D.roundedRect 632 302 12
+          # D.fc (parseCssColour pal.surface)
+          # D.lc (parseCssColour pal.border)
+          # D.lwL 1.2
+          # D.moveTo (D.p2 (320, -155))
+      legend =
+        D.alignedText 0 0.5 "黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)"
+          # D.fontSizeL 11
+          # D.fc (parseCssColour pal.muted)
+          # D.moveTo (D.p2 (18, -22))
+      edgesDia =
+        mconcat
+          [ diagGraphEdge
               pal
               (Set.member e crossingSet)
               (Set.member e backwardSet)
@@ -434,129 +500,84 @@ renderCutDemo pal st =
           , Just uNode <- [Map.lookup u multistageNodeMap]
           , Just vNode <- [Map.lookup v multistageNodeMap]
           ]
-      svgNodes =
-        T.concat
-          [ renderCutNode
+      curveDia =
+        if length strokePts >= 2
+          then
+            D.fromVertices (map toDiagPt strokePts)
+              # D.lc strokeCol
+              # D.lwL 3.5
+              # D.dashingL [8, 5] 0
+          else mempty
+      nodesDia =
+        mconcat
+          [ diagCutNode
               pal
-              (Set.member n.lit reasonSet)
               (Set.member n.lit conflictSet)
               (Set.member n.lit frontierSet)
               n
           | n <- multistageNodes
           ]
-      svgCurve =
-        if length st.stroke >= 2
-          then
-            "<path class=\"sn-cdcl-cut-stroke\" d=\""
-              <> polylinePathD st.stroke
-              <> "\" fill=\"none\" stroke=\""
-              <> strokeColor
-              <> "\" stroke-width=\"3.5\" stroke-dasharray=\"8 5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
-          else ""
-      presetBtn key lbl =
-        let activeCls =
-              if st.activePreset == Just key then " sn-btn-active" else ""
-         in "<button type=\"button\" class=\"sn-w-btn"
-              <> activeCls
-              <> "\" data-sn-action=\"preset-"
-              <> key
-              <> "\">"
-              <> lbl
-              <> "</button>"
-      controlsHtml =
-        "<div class=\"sn-cdcl-toolbar\">"
-          <> "<span class=\"sn-cdcl-hint\">ドラッグで自由にカットを描画 / プリセット:</span>"
-          <> "<div class=\"sn-cdcl-btn-group\">"
-          <> presetBtn "A" "Cut A"
-          <> presetBtn "B" "Cut B (非UIP)"
-          <> presetBtn "2UIP" "2-UIP (7)"
-          <> presetBtn "C" "Cut C (1-UIP)"
-          <> "<button type=\"button\" class=\"sn-w-btn sn-btn-ghost\" data-sn-action=\"clear\">クリア</button>"
-          <> "</div></div>"
-      svgHtml =
-        "<svg class=\"sn-cdcl-svg sn-cdcl-drawable\" data-sn-canvas=\"1\" viewBox=\"0 0 640 310\" role=\"img\" aria-label=\"CDCL 含意グラフ カット実験\">"
-          <> svgArrowDefs pal
-          <> "<rect x=\"4\" y=\"4\" width=\"632\" height=\"302\" rx=\"12\" fill=\""
-          <> pal.surface
-          <> "\" stroke=\""
-          <> pal.border
-          <> "\" stroke-width=\"1.2\"/>"
-          <> "<text x=\"18\" y=\"24\" font-size=\"11\" fill=\""
-          <> pal.muted
-          <> "\">黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)</text>"
-          <> svgEdges
-          <> svgCurve
-          <> svgNodes
-          <> "</svg>"
-      statusHtml = renderCutVerdictCard verdict
-   in "<div class=\"sn-cdcl-widget sn-cdcl-cut-demo\">"
-        <> controlsHtml
-        <> svgHtml
-        <> statusHtml
-        <> "</div>"
+   in nodesDia <> curveDia <> edgesDia <> legend <> bgFrame
 
-renderCutVerdictCard :: CutVerdict -> Text
+renderCutVerdictCard :: CutVerdict -> Html ()
 renderCutVerdictCard = \case
   CutEmpty ->
-    "<div class=\"sn-cdcl-status sn-status-idle\">グラフ上に線をドラッグして原因側と矛盾側を分断してみてください。</div>"
+    L.div_ [L.class_ "sn-cdcl-status sn-status-idle"]
+      "グラフ上に線をドラッグして原因側と矛盾側を分断してみてください。"
   CutTooShort ->
-    "<div class=\"sn-cdcl-status sn-status-idle\">もう少し長い線を引いてグラフを横断させてください。</div>"
+    L.div_ [L.class_ "sn-cdcl-status sn-status-idle"]
+      "もう少し長い線を引いてグラフを横断させてください。"
   CutInvalid reason ->
-    let msg = case reason of
-          CutSplitsConflict ->
-            "矛盾対 <strong>12</strong> と <strong>¬12</strong> が同じ側（衝突側）に入っていません。"
-          CutExcludesDecision lits ->
-            "決定リテラル（"
-              <> T.intercalate ", " (map renderLitHtml lits)
-              <> "）が衝突側に入ってしまっています。決定頂点は原因側に残してください。"
-          CutHasBackwardEdge edges ->
-            "衝突側から原因側への逆向き辺（"
-              <> T.intercalate
-                ", "
-                [ renderLitHtml u <> " → " <> renderLitHtml v
-                | (u, v) <- take 3 edges
-                ]
-              <> "）があります。有向カットではありません。"
-          CutNoCrossing ->
-            "原因側と衝突側を跨ぐ辺がありません。グラフの辺を横切るように線を引いてください。"
-     in "<div class=\"sn-cdcl-status sn-status-invalid\">"
-          <> "<span class=\"sn-badge sn-badge-bad\">✗ カット不成立</span> "
-          <> "<span>"
-          <> msg
-          <> "</span></div>"
+    L.div_ [L.class_ "sn-cdcl-status sn-status-invalid"] $ do
+      L.span_ [L.class_ "sn-badge sn-badge-bad"] "✗ カット不成立"
+      " "
+      L.span_ $ case reason of
+        CutSplitsConflict -> do
+          "矛盾対 "
+          L.strong_ "12"
+          " と "
+          L.strong_ "¬12"
+          " が同じ側（衝突側）に入っていません。"
+        CutExcludesDecision lits -> do
+          "決定リテラル（"
+          commaList (map litHtml lits)
+          "）が衝突側に入ってしまっています。決定頂点は原因側に残してください。"
+        CutHasBackwardEdge edges -> do
+          "衝突側から原因側への逆向き辺（"
+          commaList
+            [ litHtml u >> " → " >> litHtml v
+            | (u, v) <- take 3 edges
+            ]
+          "）があります。有向カットではありません。"
+        CutNoCrossing ->
+          "原因側と衝突側を跨ぐ辺がありません。グラフの辺を横切るように線を引いてください。"
   CutValid ca ->
     let (badgeCls, badgeText)
-          | ca.isFirstUIP = ("sn-badge-best", "★ 1-UIP 学習節（最適単位節）")
+          | ca.isFirstUIP = ("sn-badge-best", "★ 1-UIP 学習節（最適単位節）" :: Text)
           | ca.isAsserting = ("sn-badge-uip", "✓ UIP 単位節")
           | otherwise = ("sn-badge-warn", "△ 有効なカット（非単位節・非 UIP）")
-        clauseHtml =
-          "<span class=\"sn-clause-pill\">("
-            <> T.intercalate ", " (map renderLitHtml ca.learnedClause)
-            <> ")</span>"
-        bjText = case (ca.uipLiteral, ca.backjumpLevel) of
-          (Just u, Just lvl) ->
-            "Backjump 先: <strong>レベル "
-              <> T.pack (show lvl)
-              <> "</strong> → "
-              <> renderLitHtml (negate u)
-              <> " を単位伝播！"
-          _ ->
-            "レベル 4 のリテラルが 2 個以上残るため、Backjump 直後に単位節になりません。"
-     in "<div class=\"sn-cdcl-status sn-status-valid\">"
-          <> "<div class=\"sn-cdcl-status-row\">"
-          <> "<span class=\"sn-badge "
-          <> badgeCls
-          <> "\">"
-          <> badgeText
-          <> "</span>"
-          <> "<span class=\"sn-cdcl-clause-label\">学習節: "
-          <> clauseHtml
-          <> "</span></div>"
-          <> "<div class=\"sn-cdcl-status-sub\">"
-          <> bjText
-          <> "（境界頂点: "
-          <> T.intercalate ", " (map renderLitHtml ca.frontierNodes)
-          <> "）</div></div>"
+     in L.div_ [L.class_ "sn-cdcl-status sn-status-valid"] $ do
+          L.div_ [L.class_ "sn-cdcl-status-row"] $ do
+            L.span_ [L.class_ ("sn-badge " <> badgeCls)] (L.toHtml badgeText)
+            L.span_ [L.class_ "sn-cdcl-clause-label"] $ do
+              "学習節: "
+              L.span_ [L.class_ "sn-clause-pill"] $ do
+                "("
+                commaList (map litHtml ca.learnedClause)
+                ")"
+          L.div_ [L.class_ "sn-cdcl-status-sub"] $ do
+            case (ca.uipLiteral, ca.backjumpLevel) of
+              (Just u, Just lvl) -> do
+                "Backjump 先: "
+                L.strong_ (L.toHtml ("レベル " <> T.pack (show lvl)))
+                " → "
+                litHtml (negate u)
+                " を単位伝播！"
+              _ ->
+                "レベル 4 のリテラルが 2 個以上残るため、Backjump 直後に単位節になりません。"
+            "（境界頂点: "
+            commaList (map litHtml ca.frontierNodes)
+            "）"
 
 --------------------------------------------------------------------------------
 -- Demo 2: 1-UIP Iterative Resolution Animation (CDCLResolutionDemo)
@@ -569,7 +590,7 @@ data ResDemoState = ResDemoState
   deriving stock (Show, Eq)
 
 -- | Animated 5-step walkthrough of iterative resolution deriving the 1-UIP
--- learned clause @(-2, -10)@, synchronized with slide clicks and buttons.
+-- learned clause @(-2, -10)@, built with @diagrams-lib@ + @lucid2@.
 cdclResolutionDemoMSF :: WidgetProps -> WidgetMSF Text
 cdclResolutionDemoMSF _wp =
   statefulWidget (ResDemoState 0 0) $ \frame st0 ->
@@ -578,7 +599,7 @@ cdclResolutionDemoMSF _wp =
             then ResDemoState (clampStep frame.click) frame.click
             else st0
         st1 = foldl applyResEvent stAfterClick frame.events
-     in (renderResolutionDemo frame.palette st1.step, st1)
+     in (renderHtml (renderResolutionDemoHtml frame.palette st1.step), st1)
 
 clampStep :: Int -> Int
 clampStep n = max 0 (min 4 n)
@@ -594,22 +615,74 @@ applyResEvent st = \case
   WEAction "step-4" -> st{step = 4}
   _ -> st
 
-renderResolutionDemo :: ThemePalette -> Int -> Text
-renderResolutionDemo pal step =
-  let highlightedNodes :: Map Int Text
+renderResolutionDemoHtml :: ThemePalette -> Int -> Html ()
+renderResolutionDemoHtml pal step = do
+  let graphEl =
+        renderDiagramCanvas
+          640
+          310
+          [ Svg.Class_ <<- "sn-cdcl-svg sn-cdcl-res-svg"
+          , Svg.makeAttribute "role" "img"
+          , Svg.makeAttribute "aria-label" "1-UIP 導出アニメーション"
+          ]
+          (buildResolutionDiagram pal step)
+      stepPill :: Int -> Text -> Html ()
+      stepPill idx lbl =
+        let cls = if step == idx then " sn-btn-active" else ""
+         in L.button_
+              [ L.type_ "button"
+              , L.class_ ("sn-w-btn" <> cls)
+              , makeAttributes "data-sn-action" ("step-" <> T.pack (show idx))
+              ]
+              (L.toHtml (lbl :: Text))
+  L.div_ [L.class_ "sn-cdcl-widget sn-cdcl-res-demo"] $ do
+    L.div_ [L.class_ "sn-cdcl-toolbar"] $
+      L.div_ [L.class_ "sn-cdcl-btn-group"] $ do
+        L.button_
+          [L.type_ "button", L.class_ "sn-w-btn", makeAttributes "data-sn-action" "prev"]
+          "← 前"
+        stepPill 0 "0. 矛盾"
+        stepPill 1 "1. 導出① (12)"
+        stepPill 2 "2. L4 が2個"
+        stepPill 3 "3. 導出② (11)"
+        stepPill 4 "4. 1-UIP 完成"
+        L.button_
+          [L.type_ "button", L.class_ "sn-w-btn", makeAttributes "data-sn-action" "next"]
+          "次 →"
+    L.div_ [L.class_ "sn-cdcl-res-grid"] $ do
+      L.div_ [L.class_ "sn-cdcl-res-graph"] (svgToHtml graphEl)
+      L.div_ [L.class_ "sn-cdcl-res-steps"] (renderResolutionPanel step)
+
+buildResolutionDiagram :: ThemePalette -> Int -> SlideDiagram
+buildResolutionDiagram pal step =
+  let highlightedNodes :: Map Int (Colour Double)
       highlightedNodes = case step of
-        0 -> Map.fromList [(12, pal.red), (-12, pal.red)]
+        0 -> Map.fromList [(12, parseCssColour pal.red), (-12, parseCssColour pal.red)]
         1 ->
           Map.fromList
-            [ (12, pal.red)
-            , (-12, pal.red)
-            , (11, pal.amber)
-            , (10, pal.amber)
-            , (2, pal.amber)
+            [ (12, parseCssColour pal.red)
+            , (-12, parseCssColour pal.red)
+            , (11, parseCssColour pal.amber)
+            , (10, parseCssColour pal.amber)
+            , (2, parseCssColour pal.amber)
             ]
-        2 -> Map.fromList [(2, pal.amber), (10, pal.amber), (11, pal.amber)]
-        3 -> Map.fromList [(11, pal.red), (2, pal.amber), (10, pal.green)]
-        _ -> Map.fromList [(2, pal.green), (10, pal.green)]
+        2 ->
+          Map.fromList
+            [ (2, parseCssColour pal.amber)
+            , (10, parseCssColour pal.amber)
+            , (11, parseCssColour pal.amber)
+            ]
+        3 ->
+          Map.fromList
+            [ (11, parseCssColour pal.red)
+            , (2, parseCssColour pal.amber)
+            , (10, parseCssColour pal.green)
+            ]
+        _ ->
+          Map.fromList
+            [ (2, parseCssColour pal.green)
+            , (10, parseCssColour pal.green)
+            ]
       highlightedEdges :: Set (Int, Int)
       highlightedEdges = case step of
         0 -> Set.fromList [(2, -12), (10, -12), (11, 12)]
@@ -617,148 +690,110 @@ renderResolutionDemo pal step =
         2 -> Set.fromList [(10, 11), (10, -12), (2, -12)]
         3 -> Set.fromList [(10, 11), (10, -12), (2, -12)]
         _ -> Set.fromList [(2, -12), (10, -12), (10, 11)]
-      svgEdges =
-        T.concat
-          [ renderGraphEdge pal (Set.member e highlightedEdges) False uNode vNode
+      bgFrame =
+        D.roundedRect 632 302 12
+          # D.fc (parseCssColour pal.surface)
+          # D.lc (parseCssColour pal.border)
+          # D.lwL 1.2
+          # D.moveTo (D.p2 (320, -155))
+      edgesDia =
+        mconcat
+          [ diagGraphEdge pal (Set.member e highlightedEdges) False uNode vNode
           | e@(u, v) <- multistageEdges
           , Just uNode <- [Map.lookup u multistageNodeMap]
           , Just vNode <- [Map.lookup v multistageNodeMap]
           ]
-      svgNodes =
-        T.concat
-          [ renderResNode pal (Map.lookup n.lit highlightedNodes) n
-          | n <- multistageNodes
-          ]
       uipCutLine =
         if step >= 4
           then
-            "<path class=\"sn-cdcl-cut-stroke\" d=\""
-              <> polylinePathD presetCutC
-              <> "\" fill=\"none\" stroke=\""
-              <> pal.green
-              <> "\" stroke-width=\"3.5\" stroke-dasharray=\"8 5\"/>"
-          else ""
-      graphSvg =
-        "<svg class=\"sn-cdcl-svg sn-cdcl-res-svg\" viewBox=\"0 0 640 310\" role=\"img\" aria-label=\"1-UIP 導出アニメーション\">"
-          <> svgArrowDefs pal
-          <> "<rect x=\"4\" y=\"4\" width=\"632\" height=\"302\" rx=\"12\" fill=\""
-          <> pal.surface
-          <> "\" stroke=\""
-          <> pal.border
-          <> "\" stroke-width=\"1.2\"/>"
-          <> svgEdges
-          <> uipCutLine
-          <> svgNodes
-          <> "</svg>"
-      stepPill idx lbl =
-        let cls = if step == idx then " sn-btn-active" else ""
-         in "<button type=\"button\" class=\"sn-w-btn"
-              <> cls
-              <> "\" data-sn-action=\"step-"
-              <> T.pack (show idx)
-              <> "\">"
-              <> lbl
-              <> "</button>"
-      controlsHtml =
-        "<div class=\"sn-cdcl-toolbar\">"
-          <> "<div class=\"sn-cdcl-btn-group\">"
-          <> "<button type=\"button\" class=\"sn-w-btn\" data-sn-action=\"prev\">← 前</button>"
-          <> stepPill 0 "0. 矛盾"
-          <> stepPill 1 "1. 導出① (12)"
-          <> stepPill 2 "2. L4 が2個"
-          <> stepPill 3 "3. 導出② (11)"
-          <> stepPill 4 "4. 1-UIP 完成"
-          <> "<button type=\"button\" class=\"sn-w-btn\" data-sn-action=\"next\">次 →</button>"
-          <> "</div></div>"
-      derivationHtml = renderResolutionPanel step
-   in "<div class=\"sn-cdcl-widget sn-cdcl-res-demo\">"
-        <> controlsHtml
-        <> "<div class=\"sn-cdcl-res-grid\">"
-        <> "<div class=\"sn-cdcl-res-graph\">"
-        <> graphSvg
-        <> "</div>"
-        <> "<div class=\"sn-cdcl-res-steps\">"
-        <> derivationHtml
-        <> "</div></div></div>"
+            D.fromVertices (map toDiagPt presetCutC)
+              # D.lc (parseCssColour pal.green)
+              # D.lwL 3.5
+              # D.dashingL [8, 5] 0
+          else mempty
+      nodesDia =
+        mconcat
+          [ diagResNode pal (Map.lookup n.lit highlightedNodes) n
+          | n <- multistageNodes
+          ]
+   in nodesDia <> uipCutLine <> edgesDia <> bgFrame
 
-renderResolutionPanel :: Int -> Text
-renderResolutionPanel step =
-  let card activeCls title body =
-        "<div class=\"sn-res-card "
-          <> activeCls
-          <> "\"><div class=\"sn-res-title\">"
-          <> title
-          <> "</div><div class=\"sn-res-body\">"
-          <> body
-          <> "</div></div>"
-      c0 =
-        card
-          (if step == 0 then "sn-res-current" else "sn-res-done")
-          "開始: 矛盾節 &amp; 12 の理由節"
-          ( clauseBox [litChip False (-2), litChip False (-10), litChip (step == 1) (-12)]
-              <> "<span class=\"sn-res-op\">＋</span>"
-              <> clauseBox [litChip (step == 1) 12, litChip False (-11)]
-          )
-      c1 =
-        if step >= 1
-          then
-            card
-              (if step == 1 || step == 2 then "sn-res-current" else "sn-res-done")
-              "導出①: 12 と ¬12 を消去"
-              ( "<div class=\"sn-res-rule\">"
-                  <> clauseBox [litChip False (-2), litChip False (-10), litChip True (-12)]
-                  <> " &nbsp;×&nbsp; "
-                  <> clauseBox [litChip False (-11), litChip True 12]
-                  <> "<hr class=\"sn-res-bar\"/>"
-                  <> clauseBox
-                    [ litChip False (-2)
-                    , litChip (step >= 2) (-10)
-                    , litChip (step >= 2) (-11)
-                    ]
-                  <> "</div>"
-                  <> ( if step == 2
-                        then "<div class=\"sn-res-note\">レベル 4 のリテラルが <strong>2 個</strong>（¬10, ¬11）→ まだ 1-UIP ではない！直近の 11 を展開</div>"
-                        else ""
-                     )
-              )
-          else ""
-      c2 =
-        if step >= 3
-          then
-            card
-              (if step == 3 || step == 4 then "sn-res-current" else "sn-res-done")
-              "導出②: 11 の理由節 (¬10, 11) で 11 を消去"
-              ( "<div class=\"sn-res-rule\">"
-                  <> clauseBox [litChip False (-2), litChip False (-10), litChip True (-11)]
-                  <> " &nbsp;×&nbsp; "
-                  <> clauseBox [litChip False (-10), litChip True 11]
-                  <> "<hr class=\"sn-res-bar\"/>"
-                  <> "<div class=\"sn-res-final\">"
-                  <> clauseBox [litChipSuccess (-2), litChipSuccess (-10)]
-                  <> "</div></div>"
-                  <> ( if step >= 4
-                        then "<div class=\"sn-res-note sn-res-success\">★ レベル 4 は <strong>¬10 のみ 1 個</strong> → 1-UIP 学習節完成！レベル 2 へ Backjump し ¬10 を伝播</div>"
-                        else ""
-                     )
-              )
-          else ""
-   in c0 <> c1 <> c2
+renderResolutionPanel :: Int -> Html ()
+renderResolutionPanel step = do
+  resCard
+    (if step == 0 then "sn-res-current" else "sn-res-done")
+    "開始: 矛盾節 & 12 の理由節"
+    $ do
+      clauseHtml [litChip False (-2), litChip False (-10), litChip (step == 1) (-12)]
+      L.span_ [L.class_ "sn-res-op"] "＋"
+      clauseHtml [litChip (step == 1) 12, litChip False (-11)]
+  if step >= 1
+    then
+      resCard
+        (if step == 1 || step == 2 then "sn-res-current" else "sn-res-done")
+        "導出①: 12 と ¬12 を消去"
+        $ do
+          L.div_ [L.class_ "sn-res-rule"] $ do
+            clauseHtml [litChip False (-2), litChip False (-10), litChip True (-12)]
+            " × "
+            clauseHtml [litChip False (-11), litChip True 12]
+            L.hr_ [L.class_ "sn-res-bar"]
+            clauseHtml
+              [ litChip False (-2)
+              , litChip (step >= 2) (-10)
+              , litChip (step >= 2) (-11)
+              ]
+          if step == 2
+            then
+              L.div_ [L.class_ "sn-res-note"] $ do
+                "レベル 4 のリテラルが "
+                L.strong_ "2 個"
+                "（¬10, ¬11）→ まだ 1-UIP ではない！直近の 11 を展開"
+            else pure ()
+    else pure ()
+  if step >= 3
+    then
+      resCard
+        (if step == 3 || step == 4 then "sn-res-current" else "sn-res-done")
+        "導出②: 11 の理由節 (¬10, 11) で 11 を消去"
+        $ do
+          L.div_ [L.class_ "sn-res-rule"] $ do
+            clauseHtml [litChip False (-2), litChip False (-10), litChip True (-11)]
+            " × "
+            clauseHtml [litChip False (-10), litChip True 11]
+            L.hr_ [L.class_ "sn-res-bar"]
+            L.div_ [L.class_ "sn-res-final"] $
+              clauseHtml [litChipSuccess (-2), litChipSuccess (-10)]
+          if step >= 4
+            then
+              L.div_ [L.class_ "sn-res-note sn-res-success"] $ do
+                "★ レベル 4 は "
+                L.strong_ "¬10 のみ 1 個"
+                " → 1-UIP 学習節完成！レベル 2 へ Backjump し ¬10 を伝播"
+            else pure ()
+    else pure ()
+  where
+    resCard :: Text -> Text -> Html () -> Html ()
+    resCard activeCls title body =
+      L.div_ [L.class_ ("sn-res-card " <> activeCls)] $ do
+        L.div_ [L.class_ "sn-res-title"] (L.toHtml (title :: Text))
+        L.div_ [L.class_ "sn-res-body"] body
 
-clauseBox :: [Text] -> Text
-clauseBox chips =
-  "<span class=\"sn-res-clause\">(" <> T.intercalate ", " chips <> ")</span>"
+clauseHtml :: [Html ()] -> Html ()
+clauseHtml chips =
+  L.span_ [L.class_ "sn-res-clause"] $ do
+    "("
+    commaList chips
+    ")"
 
-litChip :: Bool -> Int -> Text
+litChip :: Bool -> Int -> Html ()
 litChip pivot l =
-  "<span class=\"sn-lit-chip"
-    <> (if pivot then " sn-lit-pivot" else "")
-    <> "\">"
-    <> renderLitHtml l
-    <> "</span>"
+  L.span_
+    [L.class_ ("sn-lit-chip" <> if pivot then " sn-lit-pivot" else "")]
+    (litHtml l)
 
-litChipSuccess :: Int -> Text
-litChipSuccess l =
-  "<span class=\"sn-lit-chip sn-lit-uip\">" <> renderLitHtml l <> "</span>"
+litChipSuccess :: Int -> Html ()
+litChipSuccess l = L.span_ [L.class_ "sn-lit-chip sn-lit-uip"] (litHtml l)
 
 --------------------------------------------------------------------------------
 -- Demo 3: Interactive Tseitin AST <-> CNF Bidirectional Hover (TseitinCnfDemo)
@@ -770,7 +805,9 @@ data TseitinState = TseitinState
   }
   deriving stock (Show, Eq)
 
--- | Interactive Tseitin transformation explorer for @¬(P ∧ Q) ∨ R@.
+-- | Interactive Tseitin transformation explorer for @¬(P ∧ Q) ∨ R@, built
+-- with typed @svg-builder@ (for per-node @data-sn-hover@ / @data-sn-action@)
+-- and @lucid2@.
 tseitinCnfDemoMSF :: WidgetProps -> WidgetMSF Text
 tseitinCnfDemoMSF _wp =
   statefulWidget (TseitinState Nothing Nothing) $ \frame st0 ->
@@ -778,7 +815,7 @@ tseitinCnfDemoMSF _wp =
         active = case st1.hovered of
           Just h  -> Just h
           Nothing -> st1.pinned
-     in (renderTseitinDemo frame.palette active st1.pinned, st1)
+     in (renderHtml (renderTseitinDemoHtml frame.palette active st1.pinned), st1)
 
 applyTseitinEvent :: TseitinState -> WidgetEvent -> TseitinState
 applyTseitinEvent st = \case
@@ -852,8 +889,8 @@ tseitinClauseGroups =
       ]
   ]
 
-renderTseitinDemo :: ThemePalette -> Maybe Text -> Maybe Text -> Text
-renderTseitinDemo pal active pinned =
+renderTseitinAstSvg :: ThemePalette -> Maybe Text -> Svg.Element
+renderTseitinAstSvg pal active =
   let nodeMap = Map.fromList [(n.nid, n) | n <- tseitinNodes]
       resolveColor key = case key of
         "green"  -> pal.green
@@ -861,106 +898,113 @@ renderTseitinDemo pal active pinned =
         "amber"  -> pal.amber
         "purple" -> pal.purple
         _        -> pal.accent
-      edgeSvg =
-        T.concat
+      bgRect =
+        Svg.rect_
+          [ Svg.X_ <<- "4"
+          , Svg.Y_ <<- "4"
+          , Svg.Width_ <<- "268"
+          , Svg.Height_ <<- "304"
+          , Svg.Rx_ <<- "12"
+          , Svg.Fill_ <<- pal.surface
+          , Svg.Stroke_ <<- pal.border
+          , Svg.Stroke_width_ <<- "1.2"
+          ]
+      hintTxt =
+        Svg.text_
+          [ Svg.X_ <<- "16"
+          , Svg.Y_ <<- "24"
+          , Svg.Font_size_ <<- "11"
+          , Svg.Fill_ <<- pal.muted
+          ]
+          (Svg.toElement ("ノードにマウスオーバー（クリックで固定）" :: Text))
+      edgeEls =
+        mconcat
           [ let isHi = active == Just u || active == Just v
-                stroke = if isHi then pal.accent else pal.border
-                sw = if isHi then "3" else "2"
-             in "<line x1=\""
-                  <> fmtD nu.pos.x
-                  <> "\" y1=\""
-                  <> fmtD nu.pos.y
-                  <> "\" x2=\""
-                  <> fmtD nv.pos.x
-                  <> "\" y2=\""
-                  <> fmtD nv.pos.y
-                  <> "\" stroke=\""
-                  <> stroke
-                  <> "\" stroke-width=\""
-                  <> sw
-                  <> "\"/>"
+             in Svg.line_
+                  [ Svg.X1_ <<- fmtD nu.pos.x
+                  , Svg.Y1_ <<- fmtD nu.pos.y
+                  , Svg.X2_ <<- fmtD nv.pos.x
+                  , Svg.Y2_ <<- fmtD nv.pos.y
+                  , Svg.Stroke_ <<- (if isHi then pal.accent else pal.border)
+                  , Svg.Stroke_width_ <<- (if isHi then "3" else "2")
+                  ]
           | (u, v) <- tseitinEdges
           , Just nu <- [Map.lookup u nodeMap]
           , Just nv <- [Map.lookup v nodeMap]
           ]
-      nodeSvg =
-        T.concat
+      nodeEls =
+        mconcat
           [ let isActive = active == Just n.nid
                 col = resolveColor n.colorKey
-                fill = if isActive then col else pal.bg
+                fillCol = if isActive then col else pal.bg
                 txtCol = if isActive then "#ffffff" else pal.fg
-                r = if n.nid `elem` ["P", "Q", "R"] then "20" else "22"
+                rad = if n.nid `elem` ["P", "Q", "R"] then "20" else "22"
                 halo =
                   if isActive
                     then
-                      "<circle cx=\""
-                        <> fmtD n.pos.x
-                        <> "\" cy=\""
-                        <> fmtD n.pos.y
-                        <> "\" r=\"28\" fill=\""
-                        <> col
-                        <> "\" fill-opacity=\"0.22\"/>"
-                    else ""
+                      Svg.circle_
+                        [ Svg.Cx_ <<- fmtD n.pos.x
+                        , Svg.Cy_ <<- fmtD n.pos.y
+                        , Svg.R_ <<- "28"
+                        , Svg.Fill_ <<- col
+                        , Svg.Fill_opacity_ <<- "0.22"
+                        ]
+                    else mempty
                 subTag =
                   if n.nid /= n.symbol
                     then
-                      "<text x=\""
-                        <> fmtD (n.pos.x + 27)
-                        <> "\" y=\""
-                        <> fmtD (n.pos.y + 5)
-                        <> "\" font-size=\"13\" font-weight=\"700\" fill=\""
-                        <> col
-                        <> "\">"
-                        <> n.title
-                        <> "</text>"
-                    else ""
-             in "<g class=\"sn-ts-node\" data-sn-hover=\""
-                  <> n.nid
-                  <> "\" data-sn-action=\"pin:"
-                  <> n.nid
-                  <> "\" style=\"cursor:pointer\">"
-                  <> halo
-                  <> "<circle cx=\""
-                  <> fmtD n.pos.x
-                  <> "\" cy=\""
-                  <> fmtD n.pos.y
-                  <> "\" r=\""
-                  <> r
-                  <> "\" fill=\""
-                  <> fill
-                  <> "\" stroke=\""
-                  <> col
-                  <> "\" stroke-width=\""
-                  <> (if isActive then "3" else "2")
-                  <> "\"/>"
-                  <> "<text x=\""
-                  <> fmtD n.pos.x
-                  <> "\" y=\""
-                  <> fmtD (n.pos.y + 6)
-                  <> "\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"700\" fill=\""
-                  <> txtCol
-                  <> "\">"
-                  <> n.symbol
-                  <> "</text>"
-                  <> subTag
-                  <> "</g>"
+                      Svg.text_
+                        [ Svg.X_ <<- fmtD (n.pos.x + 27)
+                        , Svg.Y_ <<- fmtD (n.pos.y + 5)
+                        , Svg.Font_size_ <<- "13"
+                        , Svg.Font_weight_ <<- "700"
+                        , Svg.Fill_ <<- col
+                        ]
+                        (Svg.toElement n.title)
+                    else mempty
+             in Svg.g_
+                  [ Svg.Class_ <<- "sn-ts-node"
+                  , Svg.makeAttribute "data-sn-hover" n.nid
+                  , Svg.makeAttribute "data-sn-action" ("pin:" <> n.nid)
+                  , Svg.Style_ <<- "cursor:pointer"
+                  ]
+                  ( halo
+                      <> Svg.circle_
+                        [ Svg.Cx_ <<- fmtD n.pos.x
+                        , Svg.Cy_ <<- fmtD n.pos.y
+                        , Svg.R_ <<- rad
+                        , Svg.Fill_ <<- fillCol
+                        , Svg.Stroke_ <<- col
+                        , Svg.Stroke_width_ <<- (if isActive then "3" else "2")
+                        ]
+                      <> Svg.text_
+                        [ Svg.X_ <<- fmtD n.pos.x
+                        , Svg.Y_ <<- fmtD (n.pos.y + 6)
+                        , Svg.Text_anchor_ <<- "middle"
+                        , Svg.Font_size_ <<- "17"
+                        , Svg.Font_weight_ <<- "700"
+                        , Svg.Fill_ <<- txtCol
+                        ]
+                        (Svg.toElement n.symbol)
+                      <> subTag
+                  )
           | n <- tseitinNodes
           ]
-      astSvg =
-        "<svg class=\"sn-ts-svg\" viewBox=\"0 0 276 312\" role=\"img\" aria-label=\"Tseitin 構文木\">"
-          <> "<rect x=\"4\" y=\"4\" width=\"268\" height=\"304\" rx=\"12\" fill=\""
-          <> pal.surface
-          <> "\" stroke=\""
-          <> pal.border
-          <> "\" stroke-width=\"1.2\"/>"
-          <> "<text x=\"16\" y=\"24\" font-size=\"11\" fill=\""
-          <> pal.muted
-          <> "\">ノードにマウスオーバー（クリックで固定）</text>"
-          <> edgeSvg
-          <> nodeSvg
-          <> "</svg>"
+   in Svg.svg11_ (bgRect <> hintTxt <> edgeEls <> nodeEls)
+        `Svg.with` [ Svg.Class_ <<- "sn-ts-svg"
+                   , Svg.ViewBox_ <<- "0 0 276 312"
+                   , Svg.makeAttribute "role" "img"
+                   , Svg.makeAttribute "aria-label" "Tseitin 構文木"
+                   ]
+
+renderTseitinDemoHtml
+  :: ThemePalette -> Maybe Text -> Maybe Text -> Html ()
+renderTseitinDemoHtml pal active pinned = do
+  let nodeMap = Map.fromList [(n.nid, n) | n <- tseitinNodes]
+      groupHtml :: TseitinClauseGroup -> Html ()
       groupHtml g =
         let groupActive = active == Just g.owner
+            clauseChip :: (Text, [Text]) -> Html ()
             clauseChip (txt, refs) =
               let litHit = case active of
                     Just a  -> a == g.owner || a `elem` refs
@@ -972,59 +1016,49 @@ renderTseitinDemo pal active pinned =
                     "sn-ts-clause"
                       <> (if litHit then " sn-ts-clause-hi" else "")
                       <> (if dimmed then " sn-ts-clause-dim" else "")
-               in "<span class=\""
-                    <> cls
-                    <> "\" data-sn-hover=\""
-                    <> g.owner
-                    <> "\" data-sn-action=\"pin:"
-                    <> g.owner
-                    <> "\">"
-                    <> txt
-                    <> "</span>"
-         in "<div class=\"sn-ts-group"
-              <> (if groupActive then " sn-ts-group-hi" else "")
-              <> "\" data-sn-hover=\""
-              <> g.owner
-              <> "\" data-sn-action=\"pin:"
-              <> g.owner
-              <> "\">"
-              <> "<div class=\"sn-ts-group-head\">"
-              <> "<span class=\"sn-ts-owner\">"
-              <> g.equivText
-              <> "</span></div>"
-              <> "<div class=\"sn-ts-clauses\">"
-              <> T.intercalate "<span class=\"sn-ts-and\"> ∧ </span>" (map clauseChip g.clauses)
-              <> "</div></div>"
-      infoText = case active >>= (`Map.lookup` nodeMap) of
-        Just n ->
-          "選択中 <strong>"
-            <> n.title
-            <> " ("
-            <> n.symbol
-            <> ")</strong>: "
-            <> n.equivDesc
-            <> maybe "" (const "（クリックで固定解除）") pinned
+               in L.span_
+                    [ L.class_ cls
+                    , makeAttributes "data-sn-hover" g.owner
+                    , makeAttributes "data-sn-action" ("pin:" <> g.owner)
+                    ]
+                    (L.toHtml txt)
+         in L.div_
+              [ L.class_ ("sn-ts-group" <> if groupActive then " sn-ts-group-hi" else "")
+              , makeAttributes "data-sn-hover" g.owner
+              , makeAttributes "data-sn-action" ("pin:" <> g.owner)
+              ]
+              $ do
+                L.div_ [L.class_ "sn-ts-group-head"] $
+                  L.span_ [L.class_ "sn-ts-owner"] (L.toHtml g.equivText)
+                L.div_ [L.class_ "sn-ts-clauses"] $
+                  sequence_
+                    ( intersperse
+                        (L.span_ [L.class_ "sn-ts-and"] " ∧ ")
+                        (map clauseChip g.clauses)
+                    )
+  L.div_ [L.class_ "sn-cdcl-widget sn-ts-demo"] $ do
+    L.div_ [L.class_ "sn-ts-grid"] $ do
+      L.div_ [L.class_ "sn-ts-ast"] (svgToHtml (renderTseitinAstSvg pal active))
+      L.div_ [L.class_ "sn-ts-cnf"] $ do
+        L.div_ [L.class_ "sn-ts-cnf-title"] "対応する CNF 節（全 9 節）"
+        mapM_ groupHtml tseitinClauseGroups
+    L.div_ [L.class_ "sn-cdcl-status sn-status-idle"] $
+      case active >>= (`Map.lookup` nodeMap) of
+        Just n -> do
+          "選択中 "
+          L.strong_ (L.toHtml (n.title <> " (" <> n.symbol <> ")"))
+          ": "
+          L.toHtml n.equivDesc
+          maybe (pure ()) (const (L.toHtml ("（クリックで固定解除）" :: Text))) pinned
         Nothing ->
           "各ノードまたは CNF の節にカーソルを合わせると、Tseitin 変換の対応関係がハイライトされます。"
-   in "<div class=\"sn-cdcl-widget sn-ts-demo\">"
-        <> "<div class=\"sn-ts-grid\">"
-        <> "<div class=\"sn-ts-ast\">"
-        <> astSvg
-        <> "</div>"
-        <> "<div class=\"sn-ts-cnf\">"
-        <> "<div class=\"sn-ts-cnf-title\">対応する CNF 節（全 9 節）</div>"
-        <> T.concat (map groupHtml tseitinClauseGroups)
-        <> "</div></div>"
-        <> "<div class=\"sn-cdcl-status sn-status-idle\">"
-        <> infoText
-        <> "</div></div>"
 
 --------------------------------------------------------------------------------
--- Supporting Diagrams: 6-Node Implication Graph & 4x4 Sudoku Grid
+-- Supporting Diagrams Built with diagrams-lib + diagrams-svg
 --------------------------------------------------------------------------------
 
--- | Small 6-node implication graph for @(-1, 2)(3, 4)(-5, -6)(-2, -5, 6)@
--- (with optional purple cut separating @reason side@ and @conflict side@).
+-- | Small 6-node implication graph for @(-1, 2)(3, 4)(-5, -6)(-2, -5, 6)@,
+-- built with @diagrams-lib@ + @diagrams-svg@.
 renderCDCLSmallGraph :: WidgetProps -> WidgetFrame -> Text
 renderCDCLSmallGraph wp frame =
   let pal = frame.palette
@@ -1041,116 +1075,114 @@ renderCDCLSmallGraph wp frame =
       nMap = Map.fromList [(n.lit, n) | n <- nodes]
       edges = [(5, 6), (1, 2), (2, 6), (2, -6)]
       crossing = Set.fromList [(5, 6), (1, 2)]
-      cutSvg =
-        if showCut
-          then
-            "<line x1=\"262\" y1=\"20\" x2=\"138\" y2=\"220\" stroke=\""
-              <> pal.purple
-              <> "\" stroke-width=\"3.5\" stroke-dasharray=\"8 5\"/>"
-              <> "<text x=\"16\" y=\"124\" font-size=\"12\" font-weight=\"700\" fill=\""
-              <> pal.purple
-              <> "\">reason side</text>"
-              <> "<text x=\"282\" y=\"124\" font-size=\"12\" font-weight=\"700\" fill=\""
-              <> pal.red
-              <> "\">conflict side</text>"
-          else ""
-   in "<svg class=\"sn-cdcl-svg sn-cdcl-small-svg\" viewBox=\"0 0 400 240\" role=\"img\" aria-label=\"含意グラフの例\">"
-        <> svgArrowDefs pal
-        <> "<rect x=\"4\" y=\"4\" width=\"392\" height=\"232\" rx=\"12\" fill=\""
-        <> pal.surface
-        <> "\" stroke=\""
-        <> pal.border
-        <> "\" stroke-width=\"1.2\"/>"
-        <> T.concat
-          [ renderGraphEdge pal (showCut && Set.member e crossing) False uN vN
+      bgFrame =
+        D.roundedRect 392 232 12
+          # D.fc (parseCssColour pal.surface)
+          # D.lc (parseCssColour pal.border)
+          # D.lwL 1.2
+          # D.moveTo (D.p2 (200, -120))
+      edgesDia =
+        mconcat
+          [ diagGraphEdge pal (showCut && Set.member e crossing) False uN vN
           | e@(u, v) <- edges
           , Just uN <- [Map.lookup u nMap]
           , Just vN <- [Map.lookup v nMap]
           ]
-        <> cutSvg
-        <> T.concat
-          [ renderCutNode
+      cutDia =
+        if showCut
+          then
+            D.fromVertices [D.p2 (262, -20), D.p2 (138, -220)]
+              # D.lc (parseCssColour pal.purple)
+              # D.lwL 3.5
+              # D.dashingL [8, 5] 0
+              <> D.text "reason side"
+                # D.fontSizeL 12
+                # D.fc (parseCssColour pal.purple)
+                # D.moveTo (D.p2 (58, -124))
+              <> D.text "conflict side"
+                # D.fontSizeL 12
+                # D.fc (parseCssColour pal.red)
+                # D.moveTo (D.p2 (332, -124))
+          else mempty
+      nodesDia =
+        mconcat
+          [ diagCutNode
               pal
-              (showCut && n.lit `elem` [1, 3, 5])
               (showCut && n.lit `elem` [2, 6, -6])
               (showCut && n.lit `elem` [1, 5])
               n
           | n <- nodes
           ]
-        <> "</svg>"
+      dia = nodesDia <> cutDia <> edgesDia <> bgFrame
+   in renderHtml $
+        svgToHtml $
+          renderDiagramCanvas
+            400
+            240
+            [ Svg.Class_ <<- "sn-cdcl-svg sn-cdcl-small-svg"
+            , Svg.makeAttribute "role" "img"
+            , Svg.makeAttribute "aria-label" "含意グラフの例"
+            ]
+            dia
 
--- | 4×4 Sudoku variable grid (@d_11@ .. @d_44@) with 2×2 block borders.
+-- | 4×4 Sudoku variable grid (@d_11@ .. @d_44@) with 2×2 block borders,
+-- built with @diagrams-lib@ + @diagrams-svg@.
 renderSudokuGrid4x4 :: WidgetProps -> WidgetFrame -> Text
 renderSudokuGrid4x4 _wp frame =
   let pal = frame.palette
       cellSize = 52 :: Double
       ox = 20 :: Double
       oy = 16 :: Double
+      fgCol = parseCssColour pal.fg
+      bdCol = parseCssColour pal.border
+      bgCol = parseCssColour pal.bg
+      bgSq =
+        D.rect (4 * cellSize) (4 * cellSize)
+          # D.fc bgCol
+          # D.lw D.none
+          # D.moveTo (D.p2 (ox + 2 * cellSize, -(oy + 2 * cellSize)))
       gridLines =
-        T.concat
+        mconcat
           [ let p = fromIntegral i * cellSize
-                sw = if i `mod` 2 == 0 then "3" else "1.2"
-                col = if i `mod` 2 == 0 then pal.fg else pal.border
-             in "<line x1=\""
-                  <> fmtD (ox + p)
-                  <> "\" y1=\""
-                  <> fmtD oy
-                  <> "\" x2=\""
-                  <> fmtD (ox + p)
-                  <> "\" y2=\""
-                  <> fmtD (oy + 4 * cellSize)
-                  <> "\" stroke=\""
-                  <> col
-                  <> "\" stroke-width=\""
-                  <> sw
-                  <> "\"/>"
-                  <> "<line x1=\""
-                  <> fmtD ox
-                  <> "\" y1=\""
-                  <> fmtD (oy + p)
-                  <> "\" x2=\""
-                  <> fmtD (ox + 4 * cellSize)
-                  <> "\" y2=\""
-                  <> fmtD (oy + p)
-                  <> "\" stroke=\""
-                  <> col
-                  <> "\" stroke-width=\""
-                  <> sw
-                  <> "\"/>"
+                isBold = i `mod` 2 == 0
+                sw = if isBold then 3 else 1.2
+                col = if isBold then fgCol else bdCol
+                vLine =
+                  D.fromVertices
+                    [D.p2 (ox + p, -oy), D.p2 (ox + p, -(oy + 4 * cellSize))]
+                    # D.lc col
+                    # D.lwL sw
+                hLine =
+                  D.fromVertices
+                    [D.p2 (ox, -(oy + p)), D.p2 (ox + 4 * cellSize, -(oy + p))]
+                    # D.lc col
+                    # D.lwL sw
+             in vLine <> hLine
           | i <- [0 .. 4 :: Int]
           ]
-      vars =
-        T.concat
+      cellLabels =
+        mconcat
           [ let cx = ox + (fromIntegral c + 0.5) * cellSize
-                cy = oy + (fromIntegral r + 0.62) * cellSize
-             in "<text x=\""
-                  <> fmtD cx
-                  <> "\" y=\""
-                  <> fmtD cy
-                  <> "\" text-anchor=\"middle\" font-size=\"17\" font-family=\"Georgia, serif\" font-style=\"italic\" fill=\""
-                  <> pal.fg
-                  <> "\">d<tspan dy=\"4\" font-size=\"11\" font-style=\"normal\">"
-                  <> T.pack (show (r + 1))
-                  <> T.pack (show (c + 1))
-                  <> "</tspan></text>"
+                cy = oy + (fromIntegral r + 0.52) * cellSize
+                lbl = "d" <> show (r + 1) <> show (c + 1)
+             in D.text lbl
+                  # D.fontSizeL 16
+                  # D.fc fgCol
+                  # D.moveTo (D.p2 (cx, -cy))
           | r <- [0 .. 3 :: Int]
           , c <- [0 .. 3 :: Int]
           ]
-   in "<svg class=\"sn-sudoku-svg\" viewBox=\"0 0 248 240\" role=\"img\" aria-label=\"4x4 数独盤面\">"
-        <> "<rect x=\""
-        <> fmtD ox
-        <> "\" y=\""
-        <> fmtD oy
-        <> "\" width=\""
-        <> fmtD (4 * cellSize)
-        <> "\" height=\""
-        <> fmtD (4 * cellSize)
-        <> "\" fill=\""
-        <> pal.bg
-        <> "\"/>"
-        <> gridLines
-        <> vars
-        <> "</svg>"
+      dia = cellLabels <> gridLines <> bgSq
+   in renderHtml $
+        svgToHtml $
+          renderDiagramCanvas
+            248
+            240
+            [ Svg.Class_ <<- "sn-sudoku-svg"
+            , Svg.makeAttribute "role" "img"
+            , Svg.makeAttribute "aria-label" "4x4 数独盤面"
+            ]
+            dia
 
 -- | Full widget registry for the standalone CDCL deck (built-ins + CDCL demos).
 cdclWidgets :: WidgetRegistry
@@ -1167,176 +1199,122 @@ cdclWidgets =
     defaultWidgetRegistry
 
 --------------------------------------------------------------------------------
--- Shared SVG Rendering Helpers
+-- Shared diagrams-lib & lucid2 Helpers
 --------------------------------------------------------------------------------
 
-svgArrowDefs :: ThemePalette -> Text
-svgArrowDefs pal =
-  "<defs>"
-    <> markerDef "sn-cdcl-arr" pal.muted
-    <> markerDef "sn-cdcl-arr-hi" pal.purple
-    <> markerDef "sn-cdcl-arr-bad" pal.red
-    <> "</defs>"
-  where
-    markerDef mid col =
-      "<marker id=\""
-        <> mid
-        <> "\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6.5\" markerHeight=\"6.5\" orient=\"auto-start-reverse\">"
-        <> "<path d=\"M 0 1.5 L 10 5 L 0 8.5 z\" fill=\""
-        <> col
-        <> "\"/></marker>"
+toDiagPt :: Point -> D.P2 Double
+toDiagPt p = D.p2 (p.x, -p.y)
 
-renderGraphEdge
+diagGraphEdge
   :: ThemePalette
   -> Bool
   -> Bool
   -> ImplicationNode
   -> ImplicationNode
-  -> Text
-renderGraphEdge pal isCross isBad u v =
-  let nodeR = 19.5
-      dv = subPt v.pos u.pos
-      dir = normalizeVec dv (Point 1 0)
-      p1 = addPt u.pos (scalePt nodeR dir)
-      p2 = subPt v.pos (scalePt (nodeR + 3) dir)
-      (col, sw, marker, dash)
-        | isBad =
-            (pal.red, "3.2", "url(#sn-cdcl-arr-bad)", " stroke-dasharray=\"5 3\"")
-        | isCross = (pal.purple, "2.8", "url(#sn-cdcl-arr-hi)", "")
-        | otherwise = (pal.muted, "1.6", "url(#sn-cdcl-arr)", "")
-   in "<line x1=\""
-        <> fmtD p1.x
-        <> "\" y1=\""
-        <> fmtD p1.y
-        <> "\" x2=\""
-        <> fmtD p2.x
-        <> "\" y2=\""
-        <> fmtD p2.y
-        <> "\" stroke=\""
-        <> col
-        <> "\" stroke-width=\""
-        <> sw
-        <> "\""
-        <> dash
-        <> " marker-end=\""
-        <> marker
-        <> "\"/>"
+  -> SlideDiagram
+diagGraphEdge pal isCross isBad u v =
+  let (col, sw, dashed)
+        | isBad = (parseCssColour pal.red, 3.2, True)
+        | isCross = (parseCssColour pal.purple, 2.8, False)
+        | otherwise = (parseCssColour pal.muted, 1.6, False)
+      baseShaft = mempty # D.lc col # D.lwL sw
+      shaftSty = if dashed then baseShaft # D.dashingL [5, 3] 0 else baseShaft
+      opts =
+        D.with
+          { D._headLength = D.local 9
+          , D._headGap = D.local 21
+          , D._tailGap = D.local 20
+          , D._shaftStyle = shaftSty
+          , D._headStyle = mempty # D.fc col # D.lc col
+          }
+   in D.arrowBetween' opts (toDiagPt u.pos) (toDiagPt v.pos)
 
-renderCutNode
-  :: ThemePalette -> Bool -> Bool -> Bool -> ImplicationNode -> Text
-renderCutNode pal _isReason isConflictSide isFrontier n =
-  let (fill, stroke, txtCol)
-        | n.isConflict = (pal.red, pal.red, "#ffffff")
-        | n.level < 4 = (pal.fg, pal.fg, pal.bg)
-        | isConflictSide = ("#fff1f2", pal.red, pal.fg)
+diagCutNode
+  :: ThemePalette -> Bool -> Bool -> ImplicationNode -> SlideDiagram
+diagCutNode pal isConflictSide isFrontier n =
+  let white = sRGB24 0xff 0xff 0xff
+      softRose = sRGB24 0xff 0xf1 0xf2
+      (fillCol, strokeCol, txtCol)
+        | n.isConflict = (parseCssColour pal.red, parseCssColour pal.red, white)
+        | n.level < 4 =
+            (parseCssColour pal.fg, parseCssColour pal.fg, parseCssColour pal.bg)
+        | isConflictSide =
+            (softRose, parseCssColour pal.red, parseCssColour pal.fg)
         | otherwise =
-            (pal.bg, if n.isDecision then pal.accent else pal.fg, pal.fg)
+            ( parseCssColour pal.bg
+            , parseCssColour (if n.isDecision then pal.accent else pal.fg)
+            , parseCssColour pal.fg
+            )
       halo =
         if isFrontier
           then
-            "<circle cx=\""
-              <> fmtD n.pos.x
-              <> "\" cy=\""
-              <> fmtD n.pos.y
-              <> "\" r=\"24\" fill=\""
-              <> pal.amber
-              <> "\" fill-opacity=\"0.35\" stroke=\""
-              <> pal.amber
-              <> "\" stroke-width=\"2\"/>"
-          else ""
+            D.circle 24
+              # D.fc (parseCssColour pal.amber)
+              # D.opacity 0.35
+              # D.lc (parseCssColour pal.amber)
+              # D.lwL 2
+          else mempty
+      body =
+        D.text (T.unpack n.label)
+          # D.fontSizeL 13.5
+          # D.bold
+          # D.fc txtCol
+          <> D.circle 18.5
+            # D.fc fillCol
+            # D.lc strokeCol
+            # D.lwL (if n.isDecision then 2.6 else 1.8)
       lvlBadge =
         if n.isDecision
           then
-            "<text x=\""
-              <> fmtD n.pos.x
-              <> "\" y=\""
-              <> fmtD (n.pos.y + 31)
-              <> "\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"600\" fill=\""
-              <> pal.muted
-              <> "\">L"
-              <> T.pack (show n.level)
-              <> "</text>"
-          else ""
-   in "<g>"
-        <> halo
-        <> "<circle cx=\""
-        <> fmtD n.pos.x
-        <> "\" cy=\""
-        <> fmtD n.pos.y
-        <> "\" r=\"18.5\" fill=\""
-        <> fill
-        <> "\" stroke=\""
-        <> stroke
-        <> "\" stroke-width=\""
-        <> (if n.isDecision then "2.6" else "1.8")
-        <> "\"/>"
-        <> "<text x=\""
-        <> fmtD n.pos.x
-        <> "\" y=\""
-        <> fmtD (n.pos.y + 5)
-        <> "\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"700\" fill=\""
-        <> txtCol
-        <> "\">"
-        <> n.label
-        <> "</text>"
-        <> lvlBadge
-        <> "</g>"
+            D.text ("L" <> show n.level)
+              # D.fontSizeL 10
+              # D.fc (parseCssColour pal.muted)
+              # D.moveTo (D.p2 (0, -29))
+          else mempty
+   in (body <> halo <> lvlBadge) # D.moveTo (toDiagPt n.pos)
 
-renderResNode :: ThemePalette -> Maybe Text -> ImplicationNode -> Text
-renderResNode pal mHighlight n =
-  let (fill, stroke, txtCol) = case mHighlight of
-        Just hiCol -> (hiCol, hiCol, "#ffffff")
+diagResNode
+  :: ThemePalette -> Maybe (Colour Double) -> ImplicationNode -> SlideDiagram
+diagResNode pal mHighlight n =
+  let white = sRGB24 0xff 0xff 0xff
+      paleRose = sRGB24 0xfe 0xe2 0xe2
+      (fillCol, strokeCol, txtCol) = case mHighlight of
+        Just hiCol -> (hiCol, hiCol, white)
         Nothing
-          | n.isConflict -> ("#fee2e2", pal.red, pal.red)
-          | n.level < 4 -> (pal.fg, pal.fg, pal.bg)
+          | n.isConflict ->
+              (paleRose, parseCssColour pal.red, parseCssColour pal.red)
+          | n.level < 4 ->
+              (parseCssColour pal.fg, parseCssColour pal.fg, parseCssColour pal.bg)
           | otherwise ->
-              (pal.bg, if n.isDecision then pal.accent else pal.fg, pal.fg)
+              ( parseCssColour pal.bg
+              , parseCssColour (if n.isDecision then pal.accent else pal.fg)
+              , parseCssColour pal.fg
+              )
       halo = case mHighlight of
         Just hiCol ->
-          "<circle cx=\""
-            <> fmtD n.pos.x
-            <> "\" cy=\""
-            <> fmtD n.pos.y
-            <> "\" r=\"24.5\" fill=\""
-            <> hiCol
-            <> "\" fill-opacity=\"0.25\"/>"
-        Nothing -> ""
-   in "<g>"
-        <> halo
-        <> "<circle cx=\""
-        <> fmtD n.pos.x
-        <> "\" cy=\""
-        <> fmtD n.pos.y
-        <> "\" r=\"18.5\" fill=\""
-        <> fill
-        <> "\" stroke=\""
-        <> stroke
-        <> "\" stroke-width=\""
-        <> (if n.isDecision then "2.5" else "1.8")
-        <> "\"/>"
-        <> "<text x=\""
-        <> fmtD n.pos.x
-        <> "\" y=\""
-        <> fmtD (n.pos.y + 5)
-        <> "\" text-anchor=\"middle\" font-size=\"13.5\" font-weight=\"700\" fill=\""
-        <> txtCol
-        <> "\">"
-        <> n.label
-        <> "</text></g>"
+          D.circle 24.5
+            # D.fc hiCol
+            # D.opacity 0.25
+            # D.lw D.none
+        Nothing -> mempty
+      body =
+        D.text (T.unpack n.label)
+          # D.fontSizeL 13.5
+          # D.bold
+          # D.fc txtCol
+          <> D.circle 18.5
+            # D.fc fillCol
+            # D.lc strokeCol
+            # D.lwL (if n.isDecision then 2.5 else 1.8)
+   in (body <> halo) # D.moveTo (toDiagPt n.pos)
 
-renderLitHtml :: Int -> Text
-renderLitHtml n
-  | n < 0 = "<span class=\"sn-lit-bar\">" <> T.pack (show (abs n)) <> "</span>"
-  | otherwise = T.pack (show n)
+litHtml :: Int -> Html ()
+litHtml n
+  | n < 0 = L.span_ [L.class_ "sn-lit-bar"] (L.toHtml (show (abs n)))
+  | otherwise = L.toHtml (show n)
 
-polylinePathD :: [Point] -> Text
-polylinePathD [] = ""
-polylinePathD (p0 : rest) =
-  "M "
-    <> fmtD p0.x
-    <> " "
-    <> fmtD p0.y
-    <> T.concat [" L " <> fmtD p.x <> " " <> fmtD p.y | p <- rest]
+commaList :: [Html ()] -> Html ()
+commaList = sequence_ . intersperse ", "
 
 fmtD :: Double -> Text
 fmtD v = T.pack (showFFloat (Just 1) v "")

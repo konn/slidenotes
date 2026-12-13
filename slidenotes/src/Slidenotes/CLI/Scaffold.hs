@@ -163,6 +163,11 @@ sampleWidgetsCabal =
     , "      -no-hs-main"
     , "      -optl-mexec-model=reactor"
     , "      \"-optl-Wl,--export=hs_start\""
+    , "  else"
+    , "    ghc-options:"
+    , "      -fplugin=GHC.Wasm.FFI.Plugin"
+    , "    build-depends:"
+    , "      ghc-wasm-compat >=0.1 && <0.2,"
     , "  build-depends:"
     , "    base >=4.18 && <5,"
     , "    slidenotes-runtime >=0.1 && <0.2,"
@@ -173,6 +178,12 @@ sampleWidgetsProject :: Text
 sampleWidgetsProject =
   T.unlines
     [ "packages: ./slidenotes-widgets.cabal"
+    , ""
+    , "source-repository-package"
+    , "  type: git"
+    , "  location: https://github.com/konn/ghc-wasm-earthly.git"
+    , "  tag: e54c68f204b67507a757bcf7fe163b92bfc39805"
+    , "  subdir: ghc-wasm-compat"
     ]
 
 sampleHieYaml :: Text
@@ -189,17 +200,13 @@ sampleHieYaml =
 sampleWidgetsMainHs :: Text
 sampleWidgetsMainHs =
   T.unlines
-    [ "{-# LANGUAGE CPP #-}"
-    , ""
-    , "module Main (main) where"
+    [ "module Main (main) where"
     , ""
     , "import Slidenotes.Runtime (startSlidenotesWith)"
     , "import Widgets (customWidgets)"
     , ""
-    , "#ifdef wasm32_HOST_ARCH"
     , "-- SAFETY: Exported GHC Wasm reactor entry point called once by boot.mjs."
     , "foreign export javascript \"hs_start\" main :: IO ()"
-    , "#endif"
     , ""
     , "main :: IO ()"
     , "main = startSlidenotesWith customWidgets"

@@ -1,11 +1,26 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingStrategies #-}
 
--- | Declarative @diagrams@-inspired vector scene DSL that renders cleanly to
--- both crisp inline SVG ('renderSceneSvg') and HTML5 Canvas 2D command streams
--- ('sceneToCanvasOps'). Compiles purely on native GHC and GHC WebAssembly.
+-- | Declarative vector graphics and @diagrams-svg@ / @lucid2@ bridges for
+-- @slidenotes-frp@. Supports both full @diagrams-lib@ ('Diagram' 'SVG')
+-- drawings via 'renderDiagramSvg' / 'renderDiagramCanvas' and lightweight
+-- 'Scene' primitives targeting typed @svg-builder@ ('Svg.Element') and HTML5
+-- Canvas 2D command streams ('sceneToCanvasOps'). Compiles purely on native
+-- GHC and GHC WebAssembly with zero raw HTML/SVG string concatenation.
 module Slidenotes.FRP.Scene
-  ( Style (..)
+  ( -- * Real @diagrams-lib@ / @diagrams-svg@ Bridge
+    SlideDiagram
+  , renderDiagramSvg
+  , renderDiagramCanvas
+  , renderDiagramText
+  , parseCssColour
+
+    -- * @lucid2@ HTML & Typed SVG Helpers
+  , renderHtml
+  , svgToHtml
+
+    -- * Lightweight Composable Scene DSL (SVG + Canvas 2D)
+  , Style (..)
   , defaultStyle
   , Scene (..)
   , emptyScene
@@ -31,6 +46,7 @@ module Slidenotes.FRP.Scene
   , withDash
   , withFontSize
   , withTextAnchor
+  , renderSceneElement
   , renderSceneSvg
   , CanvasOp (..)
   , sceneToCanvasOps
@@ -39,13 +55,100 @@ where
 
 import Data.Aeson (ToJSON (..), (.=))
 import Data.Aeson qualified as Aeson
+import Data.Char (isHexDigit)
+import Data.Colour (Colour)
+import Data.Colour.SRGB (sRGB24, sRGB24read)
 import Data.Maybe (catMaybes)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Lazy qualified as TL
+import Diagrams.Backend.SVG (SVG (..))
+import Diagrams.Backend.SVG qualified as DSVG
+import Diagrams.Prelude (Diagram, (#))
+import Diagrams.Prelude qualified as D
 import GHC.Generics (Generic)
+import Graphics.Svg ((<<-))
+import Graphics.Svg qualified as Svg
+import Lucid (Html)
+import Lucid qualified
 import Numeric (showFFloat)
 
 import Slidenotes.Core.Geometry (Point (..))
+
+--------------------------------------------------------------------------------
+-- Real diagrams-lib / diagrams-svg Bridge
+--------------------------------------------------------------------------------
+
+-- | Alias for a 2D vector diagram rendered by @diagrams-svg@.
+type SlideDiagram = Diagram SVG
+
+-- | Render a @diagrams-lib@ 'SlideDiagram' to a typed @svg-builder@
+-- 'Svg.Element' fitted to @(width, height)@.
+renderDiagramSvg
+  :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Svg.Element
+renderDiagramSvg w h attrs dia =
+  let opts =
+        DSVG.SVGOptions
+          { DSVG._size = D.mkSizeSpec2D (Just w) (Just h)
+          , DSVG._svgDefinitions = Nothing
+          , DSVG._idPrefix = ""
+          , DSVG._svgAttributes = attrs
+          , DSVG._generateDoctype = False
+          }
+   in D.renderDia SVG opts dia
+
+-- | Render a @diagrams-lib@ 'SlideDiagram' locked to a fixed @(0, 0) .. (w, h)@
+-- logical viewBox where @diagrams@ coordinate @p2 (x, -y)@ maps 1:1 to browser
+-- SVG pixel coordinate @(x, y)@. Ideal for interactive pointer canvases.
+renderDiagramCanvas
+  :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Svg.Element
+renderDiagramCanvas w h attrs dia =
+  let frameBox :: SlideDiagram
+      frameBox =
+        D.rect w h
+          # D.lw D.none
+          # D.moveTo (D.p2 (w / 2, -(h / 2)))
+      pinned :: SlideDiagram
+      pinned = D.withEnvelope frameBox dia
+      vbAttr =
+        Svg.ViewBox_ <<- ("0 0 " <> fmtD w <> " " <> fmtD h)
+   in renderDiagramSvg w h (vbAttr : attrs) pinned
+
+-- | Render a @diagrams-lib@ 'SlideDiagram' to strict 'Text'.
+renderDiagramText
+  :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Text
+renderDiagramText w h attrs =
+  TL.toStrict . Svg.renderText . renderDiagramSvg w h attrs
+
+-- | Parse a CSS hex color (@#rrggbb@ or @#rgb@) into a @colour@ 'Colour',
+-- falling back to a neutral slate color on CSS custom properties or @rgba(...)@.
+parseCssColour :: Text -> Colour Double
+parseCssColour raw =
+  let s = T.strip raw
+   in case T.stripPrefix "#" s of
+        Just hex
+          | T.length hex == 6 && T.all isHexDigit hex ->
+              sRGB24read (T.unpack s)
+          | T.length hex == 3 && T.all isHexDigit hex ->
+              let expanded = T.concatMap (\c -> T.pack [c, c]) hex
+               in sRGB24read ('#' : T.unpack expanded)
+        _ -> sRGB24 0x47 0x55 0x69
+
+--------------------------------------------------------------------------------
+-- Lucid2 HTML & Typed SVG Helpers
+--------------------------------------------------------------------------------
+
+-- | Render a @lucid2@ 'Html' document fragment to strict 'Text'.
+renderHtml :: Html () -> Text
+renderHtml = TL.toStrict . Lucid.renderText
+
+-- | Embed a typed @svg-builder@ 'Svg.Element' inside a @lucid2@ 'Html' tree.
+svgToHtml :: Svg.Element -> Html ()
+svgToHtml = Lucid.toHtmlRaw . Svg.renderText
+
+--------------------------------------------------------------------------------
+-- Lightweight Composable Scene DSL (svg-builder + Canvas 2D)
+--------------------------------------------------------------------------------
 
 -- | Stroke, fill, and typography attributes for vector primitives.
 data Style = Style
@@ -154,296 +257,257 @@ withStyle :: (Style -> Style) -> Scene -> Scene
 withStyle = SceneStyled
 
 withStroke :: Text -> Scene -> Scene
-withStroke c =
-  SceneStyled $ \s ->
-    Style
-      { stroke = Just c
-      , strokeWidth = s.strokeWidth
-      , fill = s.fill
-      , opacity = s.opacity
-      , dashArray = s.dashArray
-      , fontSize = s.fontSize
-      , fontFamily = s.fontFamily
-      , textAnchor = s.textAnchor
-      }
+withStroke c = SceneStyled (\s -> s{stroke = Just c})
 
 withFill :: Text -> Scene -> Scene
-withFill c =
-  SceneStyled $ \s ->
-    Style
-      { stroke = s.stroke
-      , strokeWidth = s.strokeWidth
-      , fill = Just c
-      , opacity = s.opacity
-      , dashArray = s.dashArray
-      , fontSize = s.fontSize
-      , fontFamily = s.fontFamily
-      , textAnchor = s.textAnchor
-      }
+withFill c = SceneStyled (\s -> s{fill = Just c})
 
 withStrokeWidth :: Double -> Scene -> Scene
-withStrokeWidth w =
-  SceneStyled $ \s ->
-    Style
-      { stroke = s.stroke
-      , strokeWidth = w
-      , fill = s.fill
-      , opacity = s.opacity
-      , dashArray = s.dashArray
-      , fontSize = s.fontSize
-      , fontFamily = s.fontFamily
-      , textAnchor = s.textAnchor
-      }
+withStrokeWidth w = SceneStyled (\s -> s{strokeWidth = w})
 
 withOpacity :: Double -> Scene -> Scene
-withOpacity o =
-  SceneStyled $ \s ->
-    Style
-      { stroke = s.stroke
-      , strokeWidth = s.strokeWidth
-      , fill = s.fill
-      , opacity = max 0 (min 1 o)
-      , dashArray = s.dashArray
-      , fontSize = s.fontSize
-      , fontFamily = s.fontFamily
-      , textAnchor = s.textAnchor
-      }
+withOpacity o = SceneStyled (\s -> s{opacity = max 0 (min 1 o)})
 
 withDash :: Text -> Scene -> Scene
-withDash d =
-  SceneStyled $ \s ->
-    Style
-      { stroke = s.stroke
-      , strokeWidth = s.strokeWidth
-      , fill = s.fill
-      , opacity = s.opacity
-      , dashArray = Just d
-      , fontSize = s.fontSize
-      , fontFamily = s.fontFamily
-      , textAnchor = s.textAnchor
-      }
+withDash d = SceneStyled (\s -> s{dashArray = Just d})
 
 withFontSize :: Double -> Scene -> Scene
-withFontSize fs =
-  SceneStyled $ \s ->
-    Style
-      { stroke = s.stroke
-      , strokeWidth = s.strokeWidth
-      , fill = s.fill
-      , opacity = s.opacity
-      , dashArray = s.dashArray
-      , fontSize = fs
-      , fontFamily = s.fontFamily
-      , textAnchor = s.textAnchor
-      }
+withFontSize fs = SceneStyled (\s -> s{fontSize = fs})
 
 withTextAnchor :: Text -> Scene -> Scene
-withTextAnchor anchor =
-  SceneStyled $ \s ->
-    Style
-      { stroke = s.stroke
-      , strokeWidth = s.strokeWidth
-      , fill = s.fill
-      , opacity = s.opacity
-      , dashArray = s.dashArray
-      , fontSize = s.fontSize
-      , fontFamily = s.fontFamily
-      , textAnchor = anchor
-      }
+withTextAnchor anchor = SceneStyled (\s -> s{textAnchor = anchor})
 
--- | Render a 'Scene' to a crisp, self-contained inline @\<svg\>@ element.
-renderSceneSvg :: Double -> Double -> Scene -> Text
-renderSceneSvg w h scene =
-  "<svg class=\"sn-frp-svg\" viewBox=\"0 0 "
-    <> fmtD w
-    <> " "
-    <> fmtD h
-    <> "\" width=\"100%\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\">"
-    <> "<defs><marker id=\"sn-frp-arrow\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\">"
-    <> "<path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" fill=\"context-stroke\"/></marker></defs>"
-    <> go defaultStyle scene
-    <> "</svg>"
+-- | Render a 'Scene' to a typed @svg-builder@ 'Svg.Element'.
+renderSceneElement :: Double -> Double -> Scene -> Svg.Element
+renderSceneElement w h scene =
+  Svg.svg11_ (arrowDefs <> go defaultStyle scene)
+    `Svg.with` [ Svg.Class_ <<- "sn-frp-svg"
+               , Svg.ViewBox_ <<- ("0 0 " <> fmtD w <> " " <> fmtD h)
+               , Svg.Width_ <<- fmtD w
+               , Svg.Height_ <<- fmtD h
+               ]
   where
-    go :: Style -> Scene -> Text
-    go _ SceneEmpty = ""
-    go st (SceneGroup xs) = T.concat (map (go st) xs)
+    arrowDefs :: Svg.Element
+    arrowDefs =
+      Svg.defs_
+        []
+        ( Svg.marker_
+            [ Svg.Id_ <<- "sn-frp-arrow"
+            , Svg.ViewBox_ <<- "0 0 10 10"
+            , Svg.RefX_ <<- "8.5"
+            , Svg.RefY_ <<- "5"
+            , Svg.MarkerWidth_ <<- "7"
+            , Svg.MarkerHeight_ <<- "7"
+            , Svg.Orient_ <<- "auto-start-reverse"
+            ]
+            ( Svg.path_
+                [ Svg.D_ <<- "M 0 1.5 L 9 5 L 0 8.5 z"
+                , Svg.Fill_ <<- "context-stroke"
+                ]
+            )
+        )
+
+    go :: Style -> Scene -> Svg.Element
+    go _ SceneEmpty = mempty
+    go st (SceneGroup xs) = mconcat (map (go st) xs)
     go st (SceneTransform tr inner) =
-      "<g transform=\"" <> escapeAttr tr <> "\">" <> go st inner <> "</g>"
+      Svg.g_ [Svg.Transform_ <<- tr] (go st inner)
     go st (SceneStyled f inner) = go (f st) inner
-    go st (SceneCircle p r) =
-      "<circle cx=\""
-        <> fmtD p.x
-        <> "\" cy=\""
-        <> fmtD p.y
-        <> "\" r=\""
-        <> fmtD (max 0 r)
-        <> "\""
-        <> styleAttrs st
-        <> "/>"
-    go st (SceneEllipse p rx ry) =
-      "<ellipse cx=\""
-        <> fmtD p.x
-        <> "\" cy=\""
-        <> fmtD p.y
-        <> "\" rx=\""
-        <> fmtD (max 0 rx)
-        <> "\" ry=\""
-        <> fmtD (max 0 ry)
-        <> "\""
-        <> styleAttrs st
-        <> "/>"
-    go st (SceneRect p rw rh rx) =
-      "<rect x=\""
-        <> fmtD p.x
-        <> "\" y=\""
-        <> fmtD p.y
-        <> "\" width=\""
-        <> fmtD (max 0 rw)
-        <> "\" height=\""
-        <> fmtD (max 0 rh)
-        <> "\""
-        <> (if rx > 0 then " rx=\"" <> fmtD rx <> "\"" else "")
-        <> styleAttrs st
-        <> "/>"
-    go st (SceneLine p0 p1) =
-      "<line x1=\""
-        <> fmtD p0.x
-        <> "\" y1=\""
-        <> fmtD p0.y
-        <> "\" x2=\""
-        <> fmtD p1.x
-        <> "\" y2=\""
-        <> fmtD p1.y
-        <> "\""
-        <> styleAttrs st
-        <> "/>"
-    go st (ScenePolyline pts) =
-      "<polyline points=\""
-        <> T.unwords [fmtD p.x <> "," <> fmtD p.y | p <- pts]
-        <> "\""
-        <> styleAttrs st
-        <> "/>"
-    go st (SceneQuad p0 c p1) =
-      "<path d=\"M "
-        <> fmtPt p0
-        <> " Q "
-        <> fmtPt c
-        <> " "
-        <> fmtPt p1
-        <> "\""
-        <> styleAttrs st
-        <> "/>"
-    go st (SceneCubic p0 c1 c2 p1) =
-      "<path d=\"M "
-        <> fmtPt p0
-        <> " C "
-        <> fmtPt c1
-        <> " "
-        <> fmtPt c2
-        <> " "
-        <> fmtPt p1
-        <> "\""
-        <> styleAttrs st
-        <> "/>"
-    go st (SceneArrow p0 p1) =
-      "<line x1=\""
-        <> fmtD p0.x
-        <> "\" y1=\""
-        <> fmtD p0.y
-        <> "\" x2=\""
-        <> fmtD p1.x
-        <> "\" y2=\""
-        <> fmtD p1.y
-        <> "\" marker-end=\"url(#sn-frp-arrow)\""
-        <> styleAttrs st
-        <> "/>"
-    go st (SceneText p txt) =
-      let fillCol = case st.fill of
-            Just f -> f
-            Nothing -> maybe "currentColor" id st.stroke
-       in "<text x=\""
-            <> fmtD p.x
-            <> "\" y=\""
-            <> fmtD p.y
-            <> "\" fill=\""
-            <> escapeAttr fillCol
-            <> "\" font-size=\""
-            <> fmtD st.fontSize
-            <> "\" font-family=\""
-            <> escapeAttr st.fontFamily
-            <> "\" text-anchor=\""
-            <> escapeAttr st.textAnchor
-            <> "\" dominant-baseline=\"middle\" opacity=\""
-            <> fmtD st.opacity
-            <> "\">"
-            <> escapeXml txt
-            <> "</text>"
-    go st (ScenePath d) =
-      "<path d=\"" <> escapeAttr d <> "\"" <> styleAttrs st <> "/>"
-
-styleAttrs :: Style -> Text
-styleAttrs st =
-  let parts =
-        catMaybes
-          [ Just ("fill=\"" <> escapeAttr (maybe "none" id st.fill) <> "\"")
-          , Just ("stroke=\"" <> escapeAttr (maybe "none" id st.stroke) <> "\"")
-          , Just ("stroke-width=\"" <> fmtD st.strokeWidth <> "\"")
-          , if st.opacity < 0.999 then Just ("opacity=\"" <> fmtD st.opacity <> "\"") else Nothing
-          , fmap (\d -> "stroke-dasharray=\"" <> escapeAttr d <> "\"") st.dashArray
+    go st (SceneCircle c r) =
+      Svg.circle_
+        ( [ Svg.Cx_ <<- fmtD c.x
+          , Svg.Cy_ <<- fmtD c.y
+          , Svg.R_ <<- fmtD r
           ]
-   in " " <> T.unwords parts
+            <> svgStyleAttrs st
+        )
+    go st (SceneEllipse c rx ry) =
+      Svg.ellipse_
+        ( [ Svg.Cx_ <<- fmtD c.x
+          , Svg.Cy_ <<- fmtD c.y
+          , Svg.Rx_ <<- fmtD rx
+          , Svg.Ry_ <<- fmtD ry
+          ]
+            <> svgStyleAttrs st
+        )
+    go st (SceneRect p rw rh rx) =
+      Svg.rect_
+        ( [ Svg.X_ <<- fmtD p.x
+          , Svg.Y_ <<- fmtD p.y
+          , Svg.Width_ <<- fmtD rw
+          , Svg.Height_ <<- fmtD rh
+          ]
+            <> ([Svg.Rx_ <<- fmtD rx | rx > 0])
+            <> svgStyleAttrs st
+        )
+    go st (SceneLine a b) =
+      Svg.line_
+        ( [ Svg.X1_ <<- fmtD a.x
+          , Svg.Y1_ <<- fmtD a.y
+          , Svg.X2_ <<- fmtD b.x
+          , Svg.Y2_ <<- fmtD b.y
+          ]
+            <> svgStyleAttrs st
+        )
+    go st (ScenePolyline pts) =
+      Svg.polyline_
+        ( [ Svg.Points_
+              <<- T.intercalate " " [fmtD p.x <> "," <> fmtD p.y | p <- pts]
+          ]
+            <> svgStyleAttrs st
+        )
+    go st (SceneQuad p0 p1 p2) =
+      Svg.path_
+        ( [ Svg.D_
+              <<- ( "M "
+                      <> fmtPt p0
+                      <> " Q "
+                      <> fmtPt p1
+                      <> " "
+                      <> fmtPt p2
+                  )
+          ]
+            <> svgStyleAttrs st
+        )
+    go st (SceneCubic p0 p1 p2 p3) =
+      Svg.path_
+        ( [ Svg.D_
+              <<- ( "M "
+                      <> fmtPt p0
+                      <> " C "
+                      <> fmtPt p1
+                      <> " "
+                      <> fmtPt p2
+                      <> " "
+                      <> fmtPt p3
+                  )
+          ]
+            <> svgStyleAttrs st
+        )
+    go st (SceneArrow a b) =
+      Svg.line_
+        ( [ Svg.X1_ <<- fmtD a.x
+          , Svg.Y1_ <<- fmtD a.y
+          , Svg.X2_ <<- fmtD b.x
+          , Svg.Y2_ <<- fmtD b.y
+          , Svg.Marker_end_ <<- "url(#sn-frp-arrow)"
+          ]
+            <> svgStyleAttrs st
+        )
+    go st (SceneText p txt) =
+      Svg.text_
+        [ Svg.X_ <<- fmtD p.x
+        , Svg.Y_ <<- fmtD p.y
+        , Svg.Fill_ <<- maybe "currentColor" id (st.fill `orElse` st.stroke)
+        , Svg.Font_size_ <<- fmtD st.fontSize
+        , Svg.Font_family_ <<- st.fontFamily
+        , Svg.Text_anchor_ <<- st.textAnchor
+        , Svg.Dominant_baseline_ <<- "central"
+        , Svg.Opacity_ <<- fmtD st.opacity
+        ]
+        (Svg.toElement txt)
+    go st (ScenePath dAttr) =
+      Svg.path_ ([Svg.D_ <<- dAttr] <> svgStyleAttrs st)
 
--- | Low-level Canvas 2D command emitted by 'sceneToCanvasOps' for @Miso.Canvas@.
+    svgStyleAttrs :: Style -> [Svg.Attribute]
+    svgStyleAttrs st =
+      catMaybes
+        [ Just (Svg.Fill_ <<- maybe "none" id st.fill)
+        , fmap (Svg.Stroke_ <<-) st.stroke
+        , Just (Svg.Stroke_width_ <<- fmtD st.strokeWidth)
+        , if st.opacity < 0.999
+            then Just (Svg.Opacity_ <<- fmtD st.opacity)
+            else Nothing
+        , fmap (Svg.Stroke_dasharray_ <<-) st.dashArray
+        ]
+
+-- | Render a 'Scene' to strict inline SVG 'Text' via @svg-builder@.
+renderSceneSvg :: Double -> Double -> Scene -> Text
+renderSceneSvg w h = TL.toStrict . Svg.renderText . renderSceneElement w h
+
+-- | Portable HTML5 Canvas 2D drawing operation for JSFFI / @Miso.Canvas@.
 data CanvasOp
-  = OpCircle !Point !Double !Style
+  = OpClear !Double !Double
+  | OpCircle !Point !Double !Style
+  | OpEllipse !Point !Double !Double !Style
   | OpRect !Point !Double !Double !Double !Style
-  | OpLine !Point !Point !Bool !Style
+  | OpLine !Point !Point !Style
   | OpPolyline ![Point] !Style
+  | OpQuad !Point !Point !Point !Style
+  | OpCubic !Point !Point !Point !Point !Style
   | OpText !Point !Text !Style
   deriving stock (Show, Eq, Generic)
 
-instance ToJSON Style where
-  toJSON s =
-    Aeson.object
-      [ "stroke" .= s.stroke
-      , "strokeWidth" .= s.strokeWidth
-      , "fill" .= s.fill
-      , "opacity" .= s.opacity
-      , "dashArray" .= s.dashArray
-      , "fontSize" .= s.fontSize
-      , "fontFamily" .= s.fontFamily
-      , "textAnchor" .= s.textAnchor
-      ]
-
 instance ToJSON CanvasOp where
   toJSON = \case
-    OpCircle p r s ->
+    OpClear w h -> Aeson.object ["op" .= ("clear" :: Text), "w" .= w, "h" .= h]
+    OpCircle c r st ->
       Aeson.object
-        ["op" .= ("circle" :: Text), "p" .= p, "r" .= r, "style" .= s]
-    OpRect p w h rx s ->
+        [ "op" .= ("circle" :: Text)
+        , "c" .= c
+        , "r" .= r
+        , "style" .= styleJson st
+        ]
+    OpEllipse c rx ry st ->
+      Aeson.object
+        [ "op" .= ("ellipse" :: Text)
+        , "c" .= c
+        , "rx" .= rx
+        , "ry" .= ry
+        , "style" .= styleJson st
+        ]
+    OpRect p w h rx st ->
       Aeson.object
         [ "op" .= ("rect" :: Text)
         , "p" .= p
         , "w" .= w
         , "h" .= h
         , "rx" .= rx
-        , "style" .= s
+        , "style" .= styleJson st
         ]
-    OpLine p0 p1 isArr s ->
+    OpLine a b st ->
       Aeson.object
-        [ "op" .= ("line" :: Text)
+        ["op" .= ("line" :: Text), "a" .= a, "b" .= b, "style" .= styleJson st]
+    OpPolyline pts st ->
+      Aeson.object
+        ["op" .= ("polyline" :: Text), "pts" .= pts, "style" .= styleJson st]
+    OpQuad p0 p1 p2 st ->
+      Aeson.object
+        [ "op" .= ("quad" :: Text)
         , "p0" .= p0
         , "p1" .= p1
-        , "arrow" .= isArr
-        , "style" .= s
+        , "p2" .= p2
+        , "style" .= styleJson st
         ]
-    OpPolyline pts s ->
-      Aeson.object ["op" .= ("polyline" :: Text), "pts" .= pts, "style" .= s]
-    OpText p txt s ->
+    OpCubic p0 p1 p2 p3 st ->
       Aeson.object
-        ["op" .= ("text" :: Text), "p" .= p, "text" .= txt, "style" .= s]
+        [ "op" .= ("cubic" :: Text)
+        , "p0" .= p0
+        , "p1" .= p1
+        , "p2" .= p2
+        , "p3" .= p3
+        , "style" .= styleJson st
+        ]
+    OpText p txt st ->
+      Aeson.object
+        [ "op" .= ("text" :: Text)
+        , "p" .= p
+        , "text" .= txt
+        , "style" .= styleJson st
+        ]
+    where
+      styleJson st =
+        Aeson.object
+          [ "stroke" .= st.stroke
+          , "strokeWidth" .= st.strokeWidth
+          , "fill" .= st.fill
+          , "opacity" .= st.opacity
+          , "dash" .= st.dashArray
+          , "fontSize" .= st.fontSize
+          , "textAnchor" .= st.textAnchor
+          ]
 
--- | Flatten a 'Scene' into Canvas 2D draw operations for @Miso.Canvas@ rendering.
+-- | Compile a 'Scene' into a flat list of HTML5 Canvas 2D operations.
 sceneToCanvasOps :: Scene -> [CanvasOp]
 sceneToCanvasOps = go defaultStyle
   where
@@ -451,28 +515,23 @@ sceneToCanvasOps = go defaultStyle
     go st (SceneGroup xs) = concatMap (go st) xs
     go st (SceneTransform _ inner) = go st inner
     go st (SceneStyled f inner) = go (f st) inner
-    go st (SceneCircle p r) = [OpCircle p r st]
-    go st (SceneEllipse p rx _) = [OpCircle p rx st]
+    go st (SceneCircle c r) = [OpCircle c r st]
+    go st (SceneEllipse c rx ry) = [OpEllipse c rx ry st]
     go st (SceneRect p w h rx) = [OpRect p w h rx st]
-    go st (SceneLine p0 p1) = [OpLine p0 p1 False st]
+    go st (SceneLine a b) = [OpLine a b st]
     go st (ScenePolyline pts) = [OpPolyline pts st]
-    go st (SceneQuad p0 c p1) = [OpPolyline [p0, c, p1] st]
-    go st (SceneCubic p0 c1 c2 p1) = [OpPolyline [p0, c1, c2, p1] st]
-    go st (SceneArrow p0 p1) = [OpLine p0 p1 True st]
+    go st (SceneQuad p0 p1 p2) = [OpQuad p0 p1 p2 st]
+    go st (SceneCubic p0 p1 p2 p3) = [OpCubic p0 p1 p2 p3 st]
+    go st (SceneArrow a b) = [OpLine a b st]
     go st (SceneText p txt) = [OpText p txt st]
     go _ (ScenePath _) = []
+
+orElse :: Maybe a -> Maybe a -> Maybe a
+orElse (Just x) _ = Just x
+orElse Nothing y = y
 
 fmtPt :: Point -> Text
 fmtPt p = fmtD p.x <> " " <> fmtD p.y
 
 fmtD :: Double -> Text
 fmtD v = T.pack (showFFloat (Just 2) v "")
-
-escapeXml :: Text -> Text
-escapeXml =
-  T.replace "&" "&amp;"
-    . T.replace "<" "&lt;"
-    . T.replace ">" "&gt;"
-
-escapeAttr :: Text -> Text
-escapeAttr = T.replace "\"" "&quot;" . escapeXml

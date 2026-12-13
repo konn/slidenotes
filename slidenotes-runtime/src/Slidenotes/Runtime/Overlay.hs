@@ -1,9 +1,11 @@
--- | Pure SVG overlay synthesis for TikZ-style @.connect@ / @.arrow@ paths and
--- @.ring@ anchor highlights from measured logical-canvas anchor rectangles.
+-- | Pure typed SVG overlay synthesis for TikZ-style @.connect@ / @.arrow@
+-- paths and @.ring@ anchor highlights from measured logical-canvas anchor
+-- rectangles, built via @lucid2@ (zero raw HTML/SVG string concatenation).
 module Slidenotes.Runtime.Overlay
   ( MeasuredConnector (..)
   , MeasuredRing (..)
   , MeasuredOverlay (..)
+  , buildOverlaySvgHtml
   , buildOverlaySvg
   )
 where
@@ -15,6 +17,10 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Lazy qualified as TL
+import Lucid (Attributes, Html)
+import Lucid qualified as L
+import Lucid.Base (makeAttributes, term)
 import Numeric (showFFloat)
 
 import Slidenotes.Core.Geometry
@@ -99,16 +105,15 @@ instance FromJSON MeasuredOverlay where
       <*> o .:? "connectors" Aeson..!= []
       <*> o .:? "rings" Aeson..!= []
 
--- | Render the complete logical-canvas overlay @\<svg\>@ markup (including
--- arrowheads, TikZ-style paths, labels, and anchor rings) for the current click.
-buildOverlaySvg
+-- | Build the typed @lucid2@ SVG overlay tree for the active slide.
+buildOverlaySvgHtml
   :: Double
   -> Double
   -> Int
   -> StepDirection
   -> MeasuredOverlay
-  -> Text
-buildOverlaySvg logicalW logicalH currentClick dir overlay =
+  -> Maybe (Html ())
+buildOverlaySvgHtml logicalW logicalH currentClick dir overlay =
   let connItems =
         mapMaybe
           (renderConnector currentClick dir overlay.anchors)
@@ -118,33 +123,76 @@ buildOverlaySvg logicalW logicalH currentClick dir overlay =
           (renderRing currentClick dir overlay.anchors)
           (zip [0 :: Int ..] overlay.rings)
    in if null connItems && null ringItems
-        then ""
-        else
-          "<svg class=\"sn-overlay-svg\" viewBox=\"0 0 "
-            <> fmtD logicalW
-            <> " "
-            <> fmtD logicalH
-            <> "\" width=\""
-            <> fmtD logicalW
-            <> "\" height=\""
-            <> fmtD logicalH
-            <> "\" aria-hidden=\"true\">"
-            <> "<defs>"
-            <> "<marker id=\"sn-arrow-end\" viewBox=\"0 0 10 10\" refX=\"8.5\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\">"
-            <> "<path d=\"M 0 1.5 L 9 5 L 0 8.5 z\" fill=\"context-stroke\"/></marker>"
-            <> "<marker id=\"sn-arrow-start\" viewBox=\"0 0 10 10\" refX=\"1.5\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\">"
-            <> "<path d=\"M 10 1.5 L 1 5 L 10 8.5 z\" fill=\"context-stroke\"/></marker>"
-            <> "</defs>"
-            <> T.concat ringItems
-            <> T.concat connItems
-            <> "</svg>"
+        then Nothing
+        else Just
+          $ L.svg_
+            [ makeAttributes "xmlns" "http://www.w3.org/2000/svg"
+            , L.class_ "sn-overlay-svg"
+            , makeAttributes "viewBox" ("0 0 " <> fmtD logicalW <> " " <> fmtD logicalH)
+            , L.width_ (fmtD logicalW)
+            , L.height_ (fmtD logicalH)
+            , makeAttributes "aria-hidden" "true"
+            ]
+          $ do
+            arrowDefs
+            sequence_ ringItems
+            sequence_ connItems
+  where
+    arrowDefs :: Html ()
+    arrowDefs = term "defs" $ do
+      svgTag
+        "marker"
+        [ L.id_ "sn-arrow-end"
+        , makeAttributes "viewBox" "0 0 10 10"
+        , makeAttributes "refX" "8.5"
+        , makeAttributes "refY" "5"
+        , makeAttributes "markerWidth" "7"
+        , makeAttributes "markerHeight" "7"
+        , makeAttributes "orient" "auto-start-reverse"
+        ]
+        ( svgTag
+            "path"
+            [ makeAttributes "d" "M 0 1.5 L 9 5 L 0 8.5 z"
+            , makeAttributes "fill" "context-stroke"
+            ]
+            mempty
+        )
+      svgTag
+        "marker"
+        [ L.id_ "sn-arrow-start"
+        , makeAttributes "viewBox" "0 0 10 10"
+        , makeAttributes "refX" "1.5"
+        , makeAttributes "refY" "5"
+        , makeAttributes "markerWidth" "7"
+        , makeAttributes "markerHeight" "7"
+        , makeAttributes "orient" "auto"
+        ]
+        ( svgTag
+            "path"
+            [ makeAttributes "d" "M 10 1.5 L 1 5 L 10 8.5 z"
+            , makeAttributes "fill" "context-stroke"
+            ]
+            mempty
+        )
+
+-- | Render the complete logical-canvas overlay @\<svg\>@ markup to strict 'Text'.
+buildOverlaySvg
+  :: Double
+  -> Double
+  -> Int
+  -> StepDirection
+  -> MeasuredOverlay
+  -> Text
+buildOverlaySvg logicalW logicalH currentClick dir overlay =
+  maybe "" (TL.toStrict . L.renderText) $
+    buildOverlaySvgHtml logicalW logicalH currentClick dir overlay
 
 renderConnector
   :: Int
   -> StepDirection
   -> Map Text Rect
   -> (Int, MeasuredConnector)
-  -> Maybe Text
+  -> Maybe (Html ())
 renderConnector currentClick dir anchors (idx, mc) = do
   fromRef <- parseAnchorRef mc.fromRaw
   toRef <- parseAnchorRef mc.toRaw
@@ -165,62 +213,67 @@ renderConnector currentClick dir anchors (idx, mc) = do
       cp = computeConnectorPath spec r1 r2
       vis = isClickVisible currentClick mc.clickRaw
       cls = overlayClasses vis dir mc.anim "sn-overlay-connector"
-      dashAttr = case spec.style of
-        StyleDashed -> " stroke-dasharray=\"7 5\""
-        StyleDotted -> " stroke-dasharray=\"2 5\" stroke-linecap=\"round\""
-        _ -> ""
-      markerStart = case spec.arrow of
-        ArrowStart -> " marker-start=\"url(#sn-arrow-start)\""
-        ArrowBoth -> " marker-start=\"url(#sn-arrow-start)\""
-        _ -> ""
-      markerEnd = case spec.arrow of
-        ArrowEnd -> " marker-end=\"url(#sn-arrow-end)\""
-        ArrowBoth -> " marker-end=\"url(#sn-arrow-end)\""
-        _ -> ""
+      dashAttrs = case spec.style of
+        StyleDashed -> [makeAttributes "stroke-dasharray" "7 5"]
+        StyleDotted ->
+          [ makeAttributes "stroke-dasharray" "2 5"
+          , makeAttributes "stroke-linecap" "round"
+          ]
+        _ -> []
+      markerStartAttrs = case spec.arrow of
+        ArrowStart -> [makeAttributes "marker-start" "url(#sn-arrow-start)"]
+        ArrowBoth -> [makeAttributes "marker-start" "url(#sn-arrow-start)"]
+        _ -> []
+      markerEndAttrs = case spec.arrow of
+        ArrowEnd -> [makeAttributes "marker-end" "url(#sn-arrow-end)"]
+        ArrowBoth -> [makeAttributes "marker-end" "url(#sn-arrow-end)"]
+        _ -> []
       colorVal = resolveSemanticColor mc.color
-      pathEl =
-        "<path class=\"sn-overlay-path\" pathLength=\"100\" d=\""
-          <> cp.svgD
-          <> "\" fill=\"none\" stroke=\""
-          <> escapeAttr colorVal
-          <> "\" stroke-width=\""
-          <> fmtD mc.strokeWidth
-          <> "\""
-          <> dashAttr
-          <> markerStart
-          <> markerEnd
-          <> "/>"
-      labelEl =
-        if T.null (T.strip mc.labelHtml)
-          then ""
-          else
-            "<foreignObject x=\""
-              <> fmtD (cp.labelPos.x - 140)
-              <> "\" y=\""
-              <> fmtD (cp.labelPos.y - 22)
-              <> "\" width=\"280\" height=\"44\">"
-              <> "<div xmlns=\"http://www.w3.org/1999/xhtml\" class=\"sn-connector-label\" style=\"color:"
-              <> escapeAttr colorVal
-              <> "\">"
-              <> mc.labelHtml
-              <> "</div></foreignObject>"
   pure
-    ( "<g class=\""
-        <> cls
-        <> "\" data-connector-idx=\""
-        <> T.pack (show idx)
-        <> "\">"
-        <> pathEl
-        <> labelEl
-        <> "</g>"
-    )
+    $ svgTag
+      "g"
+      [ L.class_ cls
+      , makeAttributes "data-connector-idx" (T.pack (show idx))
+      ]
+    $ do
+      svgTag
+        "path"
+        ( [ L.class_ "sn-overlay-path"
+          , makeAttributes "pathLength" "100"
+          , makeAttributes "d" cp.svgD
+          , makeAttributes "fill" "none"
+          , makeAttributes "stroke" colorVal
+          , makeAttributes "stroke-width" (fmtD mc.strokeWidth)
+          ]
+            <> dashAttrs
+            <> markerStartAttrs
+            <> markerEndAttrs
+        )
+        mempty
+      if T.null (T.strip mc.labelHtml)
+        then pure ()
+        else
+          svgTag
+            "foreignObject"
+            [ makeAttributes "x" (fmtD (cp.labelPos.x - 140))
+            , makeAttributes "y" (fmtD (cp.labelPos.y - 22))
+            , L.width_ "280"
+            , L.height_ "44"
+            ]
+            ( L.div_
+                [ makeAttributes "xmlns" "http://www.w3.org/1999/xhtml"
+                , L.class_ "sn-connector-label"
+                , L.style_ ("color:" <> colorVal)
+                ]
+                (L.toHtmlRaw mc.labelHtml)
+            )
 
 renderRing
   :: Int
   -> StepDirection
   -> Map Text Rect
   -> (Int, MeasuredRing)
-  -> Maybe Text
+  -> Maybe (Html ())
 renderRing currentClick dir anchors (idx, mr) = do
   ref <- parseAnchorRef mr.targetRaw
   rect <- Map.lookup ref.target anchors
@@ -228,20 +281,27 @@ renderRing currentClick dir anchors (idx, mr) = do
       vis = isClickVisible currentClick mr.clickRaw
       cls = overlayClasses vis dir mr.anim "sn-overlay-ring"
       colorVal = resolveSemanticColor mr.color
-  pure
-    ( "<g class=\""
-        <> cls
-        <> "\" data-ring-idx=\""
-        <> T.pack (show idx)
-        <> "\">"
-        <> "<path class=\"sn-overlay-path\" pathLength=\"100\" d=\""
-        <> rg.svgD
-        <> "\" fill=\"none\" stroke=\""
-        <> escapeAttr colorVal
-        <> "\" stroke-width=\""
-        <> fmtD mr.strokeWidth
-        <> "\" stroke-linecap=\"round\"/></g>"
-    )
+  pure $
+    svgTag
+      "g"
+      [ L.class_ cls
+      , makeAttributes "data-ring-idx" (T.pack (show idx))
+      ]
+      ( svgTag
+          "path"
+          [ L.class_ "sn-overlay-path"
+          , makeAttributes "pathLength" "100"
+          , makeAttributes "d" rg.svgD
+          , makeAttributes "fill" "none"
+          , makeAttributes "stroke" colorVal
+          , makeAttributes "stroke-width" (fmtD mr.strokeWidth)
+          , makeAttributes "stroke-linecap" "round"
+          ]
+          mempty
+      )
+
+svgTag :: Text -> [Attributes] -> Html () -> Html ()
+svgTag = term
 
 isClickVisible :: Int -> Maybe Text -> Bool
 isClickVisible _ Nothing = True
@@ -273,13 +333,6 @@ resolveSemanticColor raw = case T.toLower (T.strip raw) of
     fromMaybe
       "var(--sn-accent, #2563eb)"
       (if T.null other then Nothing else Just raw)
-
-escapeAttr :: Text -> Text
-escapeAttr =
-  T.replace "&" "&amp;"
-    . T.replace "\"" "&quot;"
-    . T.replace "<" "&lt;"
-    . T.replace ">" "&gt;"
 
 fmtD :: Double -> Text
 fmtD v = T.pack (showFFloat (Just 2) v "")

@@ -68,9 +68,14 @@ library
   other-modules:
   build-depends:
     aeson >=2.2 && <2.3,
+    colour >=2.3 && <2.4,
     containers >=0.6 && <0.9,
+    diagrams-lib >=1.5 && <1.7,
+    diagrams-svg >=1.5 && <1.6,
     dunai >=0.13 && <0.15,
+    lucid2 >=0.0.2022 && <0.1,
     slidenotes-core >=0.1 && <0.2,
+    svg-builder >=0.1 && <0.2,
     text >=2.0 && <2.2,
 
 test-suite slidenotes-frp-test

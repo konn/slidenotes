@@ -14,3 +14,4 @@ write-ghc-environment-files: never
 
 package *
   documentation: False
+  shared: True

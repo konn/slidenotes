@@ -49,10 +49,14 @@ library
     CDCL.Widgets
 
   build-depends:
+    colour >=2.3 && <2.4,
     containers >=0.6 && <0.9,
+    diagrams-lib >=1.5 && <1.7,
     dunai >=0.13 && <0.15,
+    lucid2 >=0.0.2022 && <0.1,
     slidenotes-core >=0.1 && <0.2,
     slidenotes-frp >=0.1 && <0.2,
+    svg-builder >=0.1 && <0.2,
     text >=2.0 && <2.2,
 
 executable cdcl-slides-runtime
@@ -67,9 +71,13 @@ executable cdcl-slides-runtime
       "-optl-Wl,--export=hs_start"
   else
     ghc-options:
+      -fplugin=GHC.Wasm.FFI.Plugin
       -threaded
       -rtsopts
       -with-rtsopts=-N
+
+    build-depends:
+      ghc-wasm-compat >=0.1 && <0.2
 
   build-depends:
     cdcl-slides,

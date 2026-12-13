@@ -59,27 +59,45 @@ Use `statefulWidget :: s -> (WidgetFrame -> s -> (Text, s)) -> WidgetMSF Text` t
 | `data-sn-hover="node-id"` on any element | `WEHover (Just "node-id")` / `WEHover Nothing` (deduplicated per widget) |
 | `data-sn-action="preset-a"` on any button/element | `WEAction "preset-a"` on click |
 
-### Example: Minimal Interactive Counter Widget
+### Example: Typed `diagrams` + `lucid2` Interactive Widget
+
+Always compose vector graphics with **`diagrams-lib` / `diagrams-svg`** (`renderDiagramCanvas` / `renderDiagramSvg`) or typed **`svg-builder`** (`Graphics.Svg`), and compose HTML with **`lucid2`** (`renderHtml`, `svgToHtml`) — **never** concatenate raw HTML or SVG tag strings.
 
 ```haskell
+import Diagrams.Prelude ((#))
+import Diagrams.Prelude qualified as D
+import Graphics.Svg ((<<-))
+import Graphics.Svg qualified as Svg
+import Lucid qualified as L
+import Lucid.Base (makeAttributes)
+import Slidenotes.FRP
+
 counterWidget :: WidgetProps -> WidgetMSF Text
 counterWidget _wp =
   statefulWidget (0 :: Int) $ \frame count ->
     let next = foldl step count frame.events
-        html =
-          "<div class=\"sn-counter\">"
-            <> "<button data-sn-action=\"dec\">-</button>"
-            <> "<span>" <> T.pack (show next) <> "</span>"
-            <> "<button data-sn-action=\"inc\">+</button>"
-            <> "</div>"
-     in (html, next)
+        dia :: SlideDiagram
+        dia =
+          D.circle (fromIntegral (max 12 (20 + next * 4)))
+            # D.fc (parseCssColour frame.palette.accent)
+            # D.moveTo (D.p2 (120, -60))
+        svgEl = renderDiagramCanvas 240 120 [Svg.Class_ <<- "sn-frp-svg"] dia
+        out = renderHtml $
+          L.div_ [L.class_ "sn-counter"] $ do
+            svgToHtml svgEl
+            L.button_ [L.type_ "button", makeAttributes "data-sn-action" "dec"] "-"
+            L.span_ (L.toHtml (show next))
+            L.button_ [L.type_ "button", makeAttributes "data-sn-action" "inc"] "+"
+     in (out, next)
   where
     step n (WEAction "inc") = n + 1
     step n (WEAction "dec") = n - 1
     step n _ = n
 ```
 
-### Registering Custom Widgets
+### Registering Custom Widgets & Wasm Entry Point
+
+Register your widgets in `src/Widgets.hs` and call `startSlidenotesWith` in `app/Main.hs` (no `#ifdef wasm32_HOST_ARCH` CPP needed — enable `-fplugin=GHC.Wasm.FFI.Plugin` from `ghc-wasm-compat` under `if !arch(wasm32)` in your `.cabal` file, and set `shared: True` in `cabal-wasm.project` when depending on `diagrams-lib`):
 
 ```haskell
 myRegistry :: WidgetRegistry

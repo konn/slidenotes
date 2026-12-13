@@ -12,10 +12,10 @@ cabal build \
   exe:cdcl-slides-runtime
 
 WASM_BIN="$(
-  cabal list-bin \
+  cabal list-bin -v0 \
     --project-file=cabal-wasm.project \
     --builddir=dist-wasm \
-    exe:cdcl-slides-runtime
+    exe:cdcl-slides-runtime | tail -n 1
 )"
 
 LIBDIR="$(wasm32-wasi-ghc-9.12 --print-libdir)"

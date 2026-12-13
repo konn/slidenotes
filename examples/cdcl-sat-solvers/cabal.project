@@ -1,8 +1,15 @@
+with-compiler: ghc-9.12.4
 packages:
   ./cdcl-slides.cabal
   ../../slidenotes-core/slidenotes-core.cabal
   ../../slidenotes-frp/slidenotes-frp.cabal
   ../../slidenotes-runtime/slidenotes-runtime.cabal
+
+source-repository-package
+  type: git
+  location: https://github.com/konn/ghc-wasm-earthly.git
+  tag: e54c68f204b67507a757bcf7fe163b92bfc39805
+  subdir: ghc-wasm-compat
 
 tests: True
 write-ghc-environment-files: never
