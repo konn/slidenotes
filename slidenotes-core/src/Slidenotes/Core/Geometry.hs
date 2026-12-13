@@ -29,6 +29,14 @@ module Slidenotes.Core.Geometry
   )
 where
 
+import Data.Aeson
+  ( FromJSON (..)
+  , ToJSON (..)
+  , withObject
+  , (.:)
+  , (.=)
+  )
+import Data.Aeson qualified as Aeson
 import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Generics (Generic)
@@ -41,6 +49,13 @@ data Point = Point
   }
   deriving stock (Show, Eq, Ord, Generic)
 
+instance ToJSON Point where
+  toJSON p = Aeson.object ["x" .= p.x, "y" .= p.y]
+
+instance FromJSON Point where
+  parseJSON = withObject "Point" $ \o ->
+    Point <$> o .: "x" <*> o .: "y"
+
 -- | Axis-aligned bounding rectangle in logical slide-canvas coordinates.
 data Rect = Rect
   { x :: !Double
@@ -49,6 +64,13 @@ data Rect = Rect
   , h :: !Double
   }
   deriving stock (Show, Eq, Ord, Generic)
+
+instance ToJSON Rect where
+  toJSON r = Aeson.object ["x" .= r.x, "y" .= r.y, "w" .= r.w, "h" .= r.h]
+
+instance FromJSON Rect where
+  parseJSON = withObject "Rect" $ \o ->
+    Rect <$> o .: "x" <*> o .: "y" <*> o .: "w" <*> o .: "h"
 
 -- | Center point of a 'Rect'.
 rectCenter :: Rect -> Point

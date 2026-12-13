@@ -1,10 +1,15 @@
 import: ./cabal-common.project
 
-with-compiler: wasm32-wasi-ghc
-with-hc-pkg: wasm32-wasi-ghc-pkg
+with-compiler: wasm32-wasi-ghc-9.12
+with-hc-pkg: wasm32-wasi-ghc-pkg-9.12
 
 packages:
   slidenotes-core/*.cabal
+  slidenotes-runtime/*.cabal
 
 tests: False
 benchmarks: False
+write-ghc-environment-files: never
+
+package *
+  documentation: False
