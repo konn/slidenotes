@@ -107,7 +107,9 @@ counterWidget _wp =
 
 ### Registering Custom Widgets & Wasm Entry Point
 
-Register your widgets in `src/Widgets.hs` and call `startSlidenotesWith` in `app/Main.hs` (no `#ifdef wasm32_HOST_ARCH` CPP needed — enable `-fplugin=GHC.Wasm.FFI.Plugin` from `ghc-wasm-compat` under `if !arch(wasm32)` in your `.cabal` file, and set `shared: True` in `cabal-wasm.project` when depending on `diagrams-lib`):
+Register your widgets in `src/Widgets.hs` and call `startSlidenotesWith` in `app/Main.hs`.
+
+To keep HLS and native GHC builds working smoothly alongside `foreign export javascript "hs_start"`, we **recommend** using `ghc-wasm-compat` (enabling `-fplugin=GHC.Wasm.FFI.Plugin` under `if !arch(wasm32)` in your `.cabal` file, and setting `shared: True` in `cabal-wasm.project` when depending on `diagrams-lib`). If `ghc-wasm-compat` is unavailable in your environment, falling back to `#ifdef wasm32_HOST_ARCH` CPP around the `foreign export javascript` declaration works fine as well:
 
 ```haskell
 myRegistry :: WidgetRegistry

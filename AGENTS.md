@@ -31,7 +31,7 @@ Always follow `/haskell`'s workflow and **Completion Gate** before declaring any
 ### Build-Time vs. Browser-Time Split
 - **Build time (native GHC + Shake):** Parse Pandoc-flavored Markdown (`pandoc` with `markdown_in_html_blocks`), resolve clicks/list policies via a compiler-internal typed IR, highlight code (`skylighting`), parse `.sty`/YAML TeX macros, validate attributes/widget references, and emit **prerendered static HTML** (`<template>` slide/note fragments + thin inline `DeckManifest` JSON). Do **not** pull `pandoc`, `skylighting`, or a full Slide AST IR into the Wasm runtime.
 - **Browser time (GHC Wasm + JSFFI):** Hydrate prerendered slide HTML & `DeckManifest`, render KaTeX, drive animations/Magic Move/FRP widgets, and coordinate live presentation features (presenter script, LAN remote, laser, ephemeral/persistent ink).
-- Maintain native GHC / HLS compatibility for `slidenotes-runtime` and custom-widget decks via `ghc-wasm-compat` (`-fplugin=GHC.Wasm.FFI.Plugin` enabled under `if !arch(wasm32)` in `.cabal`, never raw `#ifdef wasm32_HOST_ARCH` CPP in `.hs` modules).
+- Maintain native GHC / HLS compatibility for `slidenotes-runtime` and bundled example decks by preferring `ghc-wasm-compat` (`-fplugin=GHC.Wasm.FFI.Plugin` enabled under `if !arch(wasm32)` in `.cabal`); fall back to `#ifdef wasm32_HOST_ARCH` CPP only if `ghc-wasm-compat` cannot be used in a given environment.
 - **Never assemble HTML or SVG via raw string concatenation** in Haskell modules: use `diagrams-lib` + `diagrams-svg` (or typed `svg-builder`) for SVG vector graphics and `lucid2` / `blaze-html` / Miso DOM combinators for HTML.
 
 ### Generic Core vs. Deck-Specific Demos & Examples
