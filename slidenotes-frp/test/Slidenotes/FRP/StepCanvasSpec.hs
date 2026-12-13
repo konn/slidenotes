@@ -27,6 +27,7 @@ mkFrame c dir dtSec =
     , height = defaultWidgetFrame.height
     , palette = defaultWidgetFrame.palette
     , anchors = defaultWidgetFrame.anchors
+    , events = []
     }
 
 test_step_canvas :: TestTree

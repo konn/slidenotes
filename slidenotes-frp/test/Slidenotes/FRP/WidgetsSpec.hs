@@ -63,7 +63,7 @@ test_widgets =
           Just factory -> do
             let msf = factory emptyWidgetProps
                 f0 = defaultWidgetFrame
-                f1 = WidgetFrame 1 StepForward 0.25 0.25 400 200 defaultPalette Map.empty
+                f1 = WidgetFrame 1 StepForward 0.25 0.25 400 200 defaultPalette Map.empty []
                 outs = runWidgetFrames msf [f0, f1]
             assertBool "2 SVG outputs" (length outs == 2 && all ("<svg " `T.isInfixOf`) outs)
     ]

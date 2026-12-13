@@ -27,6 +27,7 @@ import Data.Text qualified as T
 import Text.Read (readMaybe)
 
 import Slidenotes.Core.Geometry (Point (..))
+import Slidenotes.FRP.CDCL (cdclWidgetRegistry)
 import Slidenotes.FRP.Easing (Easing, easeOutCubic, lerp, parseEasing)
 import Slidenotes.FRP.Scene
 import Slidenotes.FRP.StepCanvas (stepValue)
@@ -46,16 +47,19 @@ type WidgetRegistry = Map Text WidgetFactory
 -- | All built-in presentation widgets available out of the box.
 defaultWidgetRegistry :: WidgetRegistry
 defaultWidgetRegistry =
-  Map.fromList
-    [ ("Box", \wp -> arr (renderBoxWidget wp))
-    , ("Callout", \wp -> arr (renderCalloutWidget wp))
-    , ("Agenda", \wp -> arr (renderAgendaWidget wp))
-    , ("DerivationTree", \wp -> arr (renderDerivationTreeWidget wp))
-    , ("CodeTrace", \wp -> arr (renderCodeTraceWidget wp))
-    , ("StepTable", \wp -> arr (renderStepTableWidget wp))
-    , ("EasingCurve", easingCurveWidget)
-    , ("StepGraph", stepGraphWidget)
-    ]
+  Map.union
+    ( Map.fromList
+        [ ("Box", \wp -> arr (renderBoxWidget wp))
+        , ("Callout", \wp -> arr (renderCalloutWidget wp))
+        , ("Agenda", \wp -> arr (renderAgendaWidget wp))
+        , ("DerivationTree", \wp -> arr (renderDerivationTreeWidget wp))
+        , ("CodeTrace", \wp -> arr (renderCodeTraceWidget wp))
+        , ("StepTable", \wp -> arr (renderStepTableWidget wp))
+        , ("EasingCurve", easingCurveWidget)
+        , ("StepGraph", stepGraphWidget)
+        ]
+    )
+    cdclWidgetRegistry
 
 -- | Look up a widget factory by name.
 lookupWidget :: Text -> WidgetRegistry -> Maybe WidgetFactory

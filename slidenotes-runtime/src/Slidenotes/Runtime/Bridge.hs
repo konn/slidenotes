@@ -10,6 +10,7 @@ module Slidenotes.Runtime.Bridge
   , subscribeKeyboard
   , subscribeResize
   , subscribeSyncTransport
+  , subscribeWidgetEvents
   , sendSyncMessage
   , openPresenterWindow
   , mountPresenterNotes
@@ -65,6 +66,7 @@ import Slidenotes.Core.Types
   , StepDirection (..)
   , renderSlideTransition
   )
+import Slidenotes.FRP.Types (WidgetEvent)
 import Slidenotes.FRP.Widgets (WidgetRegistry)
 import Slidenotes.Runtime.Model
   ( PrintMode (..)
@@ -361,6 +363,31 @@ subscribeKeyboard cfg toAction sink _getModel =
           meta <- fromMaybe False <$> (fromJSVal =<< (ev ! "metaKey"))
           shift <- fromMaybe False <$> (fromJSVal =<< (ev ! "shiftKey"))
           pure (normalizeKeyCombo ctrl alt meta shift <$> mKey)
+
+-- | Miso 'Sub' reporting interactive pointer, hover, and button events from
+-- mounted @.sn-widget@ containers.
+-- SAFETY: The JS callback allocated by 'syncCallback2' is freed on unmount.
+subscribeWidgetEvents :: (Int -> WidgetEvent -> action) -> Sub model action
+subscribeWidgetEvents toAction sink _getModel =
+  createSub acquire release sink _getModel
+  where
+    acquire = do
+      bridge <- jsg "__snBridge"
+      cb <- syncCallback2 $ \idxVal jsonVal -> do
+        mIdx <- fromJSVal idxVal
+        mTxt <- fmap (fromMisoString @Text) <$> fromJSVal jsonVal
+        case (mIdx, mTxt) of
+          (Just wIdx, Just txt) ->
+            case Aeson.eitherDecode (BSL.fromStrict (TE.encodeUtf8 txt)) of
+              Right ev -> sink (toAction wIdx ev)
+              Left _ -> pure ()
+          _ -> pure ()
+      void $ bridge # "addWidgetEventListener" $ [cb]
+      pure (bridge, cb)
+
+    release (bridge, cb) = do
+      void $ bridge # "removeWidgetEventListener" $ [cb]
+      freeFunction (Function cb)
 
 -- | Miso 'Sub' reporting browser viewport resize events.
 -- SAFETY: The JS callback allocated by 'syncCallback2' is freed on unmount.

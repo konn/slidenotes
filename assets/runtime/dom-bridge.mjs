@@ -4,6 +4,10 @@
 const keyHandlers = new Map();
 const resizeHandlers = new Map();
 const syncHandlers = new Set();
+const widgetEventHandlers = new Set();
+let widgetEventsBound = false;
+let activeWidgetDrag = null;
+const lastHoverByWidget = new Map();
 let syncChannel = null;
 let syncSocket = null;
 let laserEnabled = false;
@@ -407,6 +411,112 @@ function measureOverlayIn(root, frameEl, logicalW, logicalH) {
   return JSON.stringify({ anchors, connectors, rings });
 }
 
+function emitWidgetEvent(idx, payload) {
+  const json = JSON.stringify(payload);
+  for (const cb of widgetEventHandlers) {
+    cb(idx, json);
+  }
+}
+
+function findWidgetIndex(el) {
+  const host = document.getElementById("sn-slide-host");
+  if (!host || !el) return -1;
+  const widgetEl = el.closest(".sn-widget[data-widget]");
+  if (!widgetEl) return -1;
+  const list = Array.from(host.querySelectorAll(".sn-widget[data-widget]"));
+  return list.indexOf(widgetEl);
+}
+
+function clientToCanvasPoint(canvasEl, clientX, clientY) {
+  const rect = canvasEl.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+  const vb = canvasEl.viewBox && canvasEl.viewBox.baseVal;
+  const vbW = vb && vb.width > 0 ? vb.width : rect.width;
+  const vbH = vb && vb.height > 0 ? vb.height : rect.height;
+  const vbX = vb ? vb.x : 0;
+  const vbY = vb ? vb.y : 0;
+  return {
+    x: vbX + ((clientX - rect.left) / rect.width) * vbW,
+    y: vbY + ((clientY - rect.top) / rect.height) * vbH,
+  };
+}
+
+function ensureWidgetEventDelegation() {
+  if (widgetEventsBound) return;
+  widgetEventsBound = true;
+
+  document.addEventListener("pointerdown", (ev) => {
+    const canvas = ev.target && ev.target.closest ? ev.target.closest("[data-sn-canvas]") : null;
+    if (!canvas) return;
+    const idx = findWidgetIndex(canvas);
+    if (idx < 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    activeWidgetDrag = { idx };
+    const pt = clientToCanvasPoint(canvas, ev.clientX, ev.clientY);
+    emitWidgetEvent(idx, { type: "pointerdown", x: pt.x, y: pt.y });
+  });
+
+  window.addEventListener("pointermove", (ev) => {
+    if (!activeWidgetDrag) return;
+    const host = document.getElementById("sn-slide-host");
+    if (!host) return;
+    const widgets = host.querySelectorAll(".sn-widget[data-widget]");
+    const wEl = widgets[activeWidgetDrag.idx];
+    const canvas = wEl ? wEl.querySelector("[data-sn-canvas]") : null;
+    if (!canvas) return;
+    const pt = clientToCanvasPoint(canvas, ev.clientX, ev.clientY);
+    emitWidgetEvent(activeWidgetDrag.idx, { type: "pointermove", x: pt.x, y: pt.y });
+  });
+
+  const endDrag = () => {
+    if (!activeWidgetDrag) return;
+    const idx = activeWidgetDrag.idx;
+    activeWidgetDrag = null;
+    emitWidgetEvent(idx, { type: "pointerup" });
+  };
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+
+  document.addEventListener("click", (ev) => {
+    const actEl = ev.target && ev.target.closest ? ev.target.closest("[data-sn-action]") : null;
+    if (!actEl) return;
+    const idx = findWidgetIndex(actEl);
+    if (idx < 0) return;
+    const name = actEl.getAttribute("data-sn-action");
+    if (!name) return;
+    ev.stopPropagation();
+    emitWidgetEvent(idx, { type: "action", name });
+  });
+
+  document.addEventListener("pointerover", (ev) => {
+    const host = document.getElementById("sn-slide-host");
+    if (!host || !host.contains(ev.target)) return;
+    const hoverEl = ev.target && ev.target.closest ? ev.target.closest("[data-sn-hover]") : null;
+    const widgetEl = ev.target && ev.target.closest ? ev.target.closest(".sn-widget[data-widget]") : null;
+    if (hoverEl) {
+      const idx = findWidgetIndex(hoverEl);
+      if (idx < 0) return;
+      const hoverId = hoverEl.getAttribute("data-sn-hover");
+      if (lastHoverByWidget.get(idx) !== hoverId) {
+        lastHoverByWidget.set(idx, hoverId);
+        emitWidgetEvent(idx, { type: "hover", id: hoverId });
+      }
+    } else if (widgetEl) {
+      const idx = findWidgetIndex(widgetEl);
+      if (idx >= 0 && lastHoverByWidget.get(idx) != null) {
+        lastHoverByWidget.delete(idx);
+        emitWidgetEvent(idx, { type: "hover", id: null });
+      }
+    } else {
+      for (const idx of Array.from(lastHoverByWidget.keys())) {
+        lastHoverByWidget.delete(idx);
+        emitWidgetEvent(idx, { type: "hover", id: null });
+      }
+    }
+  });
+}
+
 export function installSnBridge() {
   let lastPrintPage = null;
 
@@ -434,6 +544,8 @@ export function installSnBridge() {
       renderMathIn(host, macros);
       applyClicksToRoot(host, clickIdx, dir);
       activeSlideForInk = slideIdx;
+      activeWidgetDrag = null;
+      lastHoverByWidget.clear();
       renderInkLayer(slideIdx);
       attachPointerTools();
 
@@ -645,6 +757,15 @@ export function installSnBridge() {
 
     removeSyncListener(cb) {
       syncHandlers.delete(cb);
+    },
+
+    addWidgetEventListener(cb) {
+      ensureWidgetEventDelegation();
+      widgetEventHandlers.add(cb);
+    },
+
+    removeWidgetEventListener(cb) {
+      widgetEventHandlers.delete(cb);
     },
 
     sendSyncJson(jsonStr) {

@@ -8,6 +8,7 @@ module Slidenotes.Runtime.App
   )
 where
 
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -30,6 +31,7 @@ import Slidenotes.Core.Types
   , SlideIndex (..)
   , SlideTransition
   )
+import Slidenotes.FRP.Types (WidgetEvent)
 import Slidenotes.FRP.Widgets (WidgetRegistry)
 import Slidenotes.Runtime.Bridge
   ( applyRemoteInkStroke
@@ -44,12 +46,13 @@ import Slidenotes.Runtime.Bridge
   , subscribeKeyboard
   , subscribeResize
   , subscribeSyncTransport
+  , subscribeWidgetEvents
   , syncSlideDom
   , syncUrlHash
   , updateSlideStepDom
   )
 import Slidenotes.Runtime.Model
-import Slidenotes.Runtime.Widgets (WidgetHostPool)
+import Slidenotes.Runtime.Widgets (WidgetHostPool, dispatchWidgetEvent)
 
 -- | Miso actions driving the presentation runtime.
 data Action
@@ -59,6 +62,7 @@ data Action
   | MsgResize !Double !Double
   | MsgToggleOverview
   | MsgSync !SyncMessage
+  | MsgWidgetEvent !Int !WidgetEvent
   deriving (Show, Eq)
 
 -- | Construct the top-level Miso 'App' for a hydrated 'DeckManifest'.
@@ -80,6 +84,7 @@ slidenotesApp pool registry manifest mode initState =
             [ subscribeKeyboard manifest.config.shortcuts MsgShortcut
             , subscribeResize MsgResize
             , subscribeSyncTransport MsgSync
+            , subscribeWidgetEvents MsgWidgetEvent
             ]
     }
 
@@ -211,6 +216,19 @@ updateModel pool registry = \case
       MsgInkClear sIdx -> io_ (clearSlideInk sIdx)
       MsgReloadDeck _ -> io_ reloadWindow
       _ -> pure ()
+  MsgWidgetEvent wIdx ev -> do
+    st <- get
+    io_
+      ( dispatchWidgetEvent
+          pool
+          st.manifest.config.theme
+          st.manifest.macros
+          Map.empty
+          st.click.unClickIndex
+          st.direction
+          wIdx
+          ev
+      )
 
 scheduleDomSync
   :: Bool

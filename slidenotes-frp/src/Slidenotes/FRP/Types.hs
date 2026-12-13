@@ -7,6 +7,7 @@ module Slidenotes.FRP.Types
   , defaultPalette
   , chalkboardPalette
   , paletteForTheme
+  , WidgetEvent (..)
   , WidgetFrame (..)
   , defaultWidgetFrame
   , WidgetProps (..)
@@ -15,6 +16,15 @@ module Slidenotes.FRP.Types
   )
 where
 
+import Data.Aeson
+  ( FromJSON (..)
+  , ToJSON (..)
+  , withObject
+  , (.:)
+  , (.:?)
+  , (.=)
+  )
+import Data.Aeson qualified as Aeson
 import Data.Functor.Identity (Identity)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -23,7 +33,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Generics (Generic)
 
-import Slidenotes.Core.Geometry (Rect)
+import Slidenotes.Core.Geometry (Point (..), Rect)
 import Slidenotes.Core.Types (StepDirection (..))
 
 -- | Semantic color palette synced from CSS custom properties (@--sn-*@) so
@@ -87,6 +97,40 @@ paletteForTheme name = case T.toLower (T.strip name) of
 -- deterministic test harness). Includes measured logical-canvas anchor
 -- rectangles ('anchors') so FRP diagrams can connect dynamically to DOM and
 -- KaTeX @\\mark@ targets.
+-- | Interactive browser pointer, hover, and button events routed into a
+-- Dunai 'WidgetMSF' inside 'WidgetFrame'.
+data WidgetEvent
+  = WEPointerDown !Point
+  | WEPointerMove !Point
+  | WEPointerUp
+  | WEHover !(Maybe Text)
+  | WEAction !Text
+  deriving stock (Show, Eq, Generic)
+
+instance ToJSON WidgetEvent where
+  toJSON = \case
+    WEPointerDown p ->
+      Aeson.object ["type" .= ("pointerdown" :: Text), "x" .= p.x, "y" .= p.y]
+    WEPointerMove p ->
+      Aeson.object ["type" .= ("pointermove" :: Text), "x" .= p.x, "y" .= p.y]
+    WEPointerUp ->
+      Aeson.object ["type" .= ("pointerup" :: Text)]
+    WEHover mId ->
+      Aeson.object ["type" .= ("hover" :: Text), "id" .= mId]
+    WEAction name ->
+      Aeson.object ["type" .= ("action" :: Text), "name" .= name]
+
+instance FromJSON WidgetEvent where
+  parseJSON = withObject "WidgetEvent" $ \o -> do
+    ty :: Text <- o .: "type"
+    case ty of
+      "pointerdown" -> WEPointerDown <$> (Point <$> o .: "x" <*> o .: "y")
+      "pointermove" -> WEPointerMove <$> (Point <$> o .: "x" <*> o .: "y")
+      "pointerup" -> pure WEPointerUp
+      "hover" -> WEHover <$> o .:? "id"
+      "action" -> WEAction <$> o .: "name"
+      other -> fail ("Unknown WidgetEvent type: " <> T.unpack other)
+
 data WidgetFrame = WidgetFrame
   { click :: !Int
   , direction :: !StepDirection
@@ -96,6 +140,7 @@ data WidgetFrame = WidgetFrame
   , height :: !Double
   , palette :: !ThemePalette
   , anchors :: !(Map Text Rect)
+  , events :: ![WidgetEvent]
   }
   deriving stock (Show, Eq, Generic)
 
@@ -111,6 +156,7 @@ defaultWidgetFrame =
     , height = 320
     , palette = defaultPalette
     , anchors = Map.empty
+    , events = []
     }
 
 -- | Key-value attributes and prerendered Markdown slots passed from a

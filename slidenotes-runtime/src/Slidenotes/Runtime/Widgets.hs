@@ -1,8 +1,8 @@
 -- | Browser-side Dunai FRP widget host runner for @slidenotes-runtime@.
 -- Discovers @.sn-widget@ elements on the active slide, instantiates matching
--- Dunai 'WidgetMSF's from a 'WidgetRegistry', steps them with the active click,
--- direction, theme palette, and measured logical-canvas anchor rectangles, and
--- mounts the resulting HTML/SVG into each widget container.
+-- stateful Dunai 'WidgetMSF's from a 'WidgetRegistry', steps them with the
+-- active click, direction, theme palette, measured anchors, and interactive
+-- 'WidgetEvent's, and mounts the resulting HTML/SVG into each widget container.
 module Slidenotes.Runtime.Widgets
   ( WidgetDescriptor (..)
   , ActiveWidget
@@ -10,6 +10,7 @@ module Slidenotes.Runtime.Widgets
   , newWidgetHostPool
   , mountSlideWidgets
   , stepSlideWidgets
+  , dispatchWidgetEvent
   )
 where
 
@@ -27,10 +28,10 @@ import Miso.String (MisoString, fromMisoString, ms)
 
 import Slidenotes.Core.Geometry (Rect)
 import Slidenotes.Core.Types (StepDirection (..))
-import Slidenotes.FRP.StepCanvas (runWidgetFrames)
+import Slidenotes.FRP.StepCanvas (newWidgetRunner)
 import Slidenotes.FRP.Types
-  ( WidgetFrame (..)
-  , WidgetMSF
+  ( WidgetEvent
+  , WidgetFrame (..)
   , WidgetProps (..)
   , paletteForTheme
   )
@@ -57,10 +58,10 @@ instance FromJSON WidgetDescriptor where
       <*> o .:? "width" Aeson..!= 640
       <*> o .:? "height" Aeson..!= 260
 
--- | A live widget instance bound to its DOM slot index on the current slide.
+-- | A live stateful widget instance bound to its DOM slot index on the current slide.
 data ActiveWidget = ActiveWidget
   { desc :: !WidgetDescriptor
-  , msf :: !(WidgetMSF Text)
+  , stepIO :: !(WidgetFrame -> IO Text)
   }
 
 -- | Mutable pool holding the active slide's instantiated Dunai widgets.
@@ -71,7 +72,8 @@ newWidgetHostPool :: IO WidgetHostPool
 newWidgetHostPool = WidgetHostPool <$> newIORef []
 
 -- | Discover all @.sn-widget@ containers on the newly hydrated slide,
--- instantiate matching Dunai widgets from @registry@, and render the initial frame.
+-- instantiate matching stateful Dunai widgets from @registry@, and render the
+-- initial frame.
 mountSlideWidgets
   :: WidgetHostPool
   -> WidgetRegistry
@@ -98,14 +100,19 @@ mountSlideWidgets
             case Aeson.eitherDecode (BSL.fromStrict (TE.encodeUtf8 txt)) of
               Left _ -> []
               Right xs -> xs
-        active =
-          [ ActiveWidget
-              { desc = d
-              , msf = factory WidgetProps{props = d.props, slots = d.slots}
-              }
-          | d <- descs
-          , Just factory <- [lookupWidget d.name registry]
-          ]
+    active <-
+      mapM
+        ( \(d, factory) -> do
+            runner <-
+              newWidgetRunner
+                ""
+                (factory WidgetProps{props = d.props, slots = d.slots})
+            pure ActiveWidget{desc = d, stepIO = runner}
+        )
+        [ (d, factory)
+        | d <- descs
+        , Just factory <- [lookupWidget d.name registry]
+        ]
     writeIORef ref active
     stepSlideWidgets
       (WidgetHostPool ref)
@@ -152,14 +159,65 @@ stepSlideWidgets
                   , height = aw.desc.height
                   , palette = pal
                   , anchors
+                  , events = []
                   }
-          case runWidgetFrames aw.msf [frame] of
-            (html : _) -> do
+          html <- aw.stepIO frame
+          let htmlMs :: MisoString
+              htmlMs = ms html
+          void
+            $ bridge # "mountWidgetHtml"
+            $ (aw.desc.idx, htmlMs, macrosJson)
+      )
+      active
+
+-- | Deliver an interactive 'WidgetEvent' to a single mounted widget by index
+-- and flush its re-rendered HTML/SVG into the DOM.
+dispatchWidgetEvent
+  :: WidgetHostPool
+  -> Text
+  -> Map Text Text
+  -> Map Text Rect
+  -> Int
+  -> StepDirection
+  -> Int
+  -> WidgetEvent
+  -> IO ()
+dispatchWidgetEvent
+  (WidgetHostPool ref)
+  themeName
+  macros
+  anchors
+  clickIdx
+  dir
+  targetIdx
+  ev = do
+    active <- readIORef ref
+    let pal = paletteForTheme themeName
+        macrosJson :: MisoString
+        macrosJson = ms (TE.decodeUtf8 (BSL.toStrict (Aeson.encode macros)))
+    bridge <- jsg "__snBridge"
+    mapM_
+      ( \aw ->
+          if aw.desc.idx /= targetIdx
+            then pure ()
+            else do
+              let frame =
+                    WidgetFrame
+                      { click = clickIdx
+                      , direction = dir
+                      , dt = 0
+                      , elapsed = 0
+                      , width = aw.desc.width
+                      , height = aw.desc.height
+                      , palette = pal
+                      , anchors
+                      , events = [ev]
+                      }
+              html <- aw.stepIO frame
               let htmlMs :: MisoString
                   htmlMs = ms html
               void
                 $ bridge # "mountWidgetHtml"
                 $ (aw.desc.idx, htmlMs, macrosJson)
-            [] -> pure ()
       )
       active

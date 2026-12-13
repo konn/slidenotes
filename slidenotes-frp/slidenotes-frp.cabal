@@ -58,6 +58,7 @@ library
   -- cabal-gild: discover src --exclude=src/**/Internal.hs
   exposed-modules:
     Slidenotes.FRP
+    Slidenotes.FRP.CDCL
     Slidenotes.FRP.Easing
     Slidenotes.FRP.Scene
     Slidenotes.FRP.StepCanvas
@@ -86,6 +87,7 @@ test-suite slidenotes-frp-test
 
   -- cabal-gild: discover test --exclude=test/Test.hs
   other-modules:
+    Slidenotes.FRP.CDCLSpec
     Slidenotes.FRP.EasingSpec
     Slidenotes.FRP.StepCanvasSpec
     Slidenotes.FRP.WidgetsSpec

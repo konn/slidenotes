@@ -5,10 +5,12 @@ module Slidenotes.FRP
   , module Slidenotes.FRP.Easing
   , module Slidenotes.FRP.StepCanvas
   , module Slidenotes.FRP.Scene
+  , module Slidenotes.FRP.CDCL
   , module Slidenotes.FRP.Widgets
   )
 where
 
+import Slidenotes.FRP.CDCL
 import Slidenotes.FRP.Easing
 import Slidenotes.FRP.Scene
 import Slidenotes.FRP.StepCanvas
