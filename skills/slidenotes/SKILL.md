@@ -121,6 +121,9 @@ Mount any widget via `::: {.widget name="<WidgetName>" ...}`:
 
 - Built-in widgets: `Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`, `EasingCurve`, `StepGraph`
 - Custom interactive Haskell/Wasm widgets: create a deck-local Cabal library (`slidenotes init --with-haskell` or `slidenotes add-widgets`), register your widgets with `startSlidenotesWith`, and compile your deck's Wasm runtime.
+- **Recommended graphics & HTML authoring style for custom widgets:**
+  - **Declarative Graphics (`diagrams` + FRP):** A signature strength of `slidenotes` is combining **`diagrams` (`diagrams-lib` + `diagrams-svg`)** with **Dunai FRP** (`StepCanvas`, `WidgetEvent`) to build composable, animated, interactive vector diagrams that compile straight to Wasm.
+  - **HTML Composition:** Widgets simply return `Text`, so any HTML/SVG generation approach (including small handwritten snippets) works. For maintainable decks, prefer keeping prose and math in **Pandoc Markdown slots** (`::: {.slot}`, `#fragment`, `src=`) compiled by `slidenotes`, and composing interactive widget UI with an established HTML combinator library such as **`lucid2`** or **`blaze-html`**.
 - Indirect content slots: inline `::: {.slot name="..."}`, `#fragment` references (`::: {.fragment #note}` + `body="#note"`), or external files (`src="snippet.hs"`).
 
 ---

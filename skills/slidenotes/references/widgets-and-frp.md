@@ -59,9 +59,19 @@ Use `statefulWidget :: s -> (WidgetFrame -> s -> (Text, s)) -> WidgetMSF Text` t
 | `data-sn-hover="node-id"` on any element | `WEHover (Just "node-id")` / `WEHover Nothing` (deduplicated per widget) |
 | `data-sn-action="preset-a"` on any button/element | `WEAction "preset-a"` on click |
 
-### Example: Typed `diagrams` + `lucid2` Interactive Widget
+### Recommended Authoring Approach: `diagrams` + FRP & HTML Combinators
 
-Always compose vector graphics with **`diagrams-lib` / `diagrams-svg`** (`renderDiagramCanvas` / `renderDiagramSvg`) or typed **`svg-builder`** (`Graphics.Svg`), and compose HTML with **`lucid2`** (`renderHtml`, `svgToHtml`) — **never** concatenate raw HTML or SVG tag strings.
+Because a `WidgetFactory` simply returns `WidgetMSF Text` (HTML/SVG markup), deck authors are free to generate HTML or SVG however they prefer—small one-off snippets can even be handwritten directly if convenient.
+
+That said, **`slidenotes` shines brightest when you follow two recommended practices**:
+
+1. **Declarative Graphics with `diagrams` + Dunai FRP (Key Strength):**
+   Combining **`diagrams` (`diagrams-lib` + `diagrams-svg`)** with Dunai FRP (`StepCanvas`, `stepProgress`, `stepValue`, `WidgetEvent`) lets you build rich, composable, mathematically precise diagrams and interactive animations in pure Haskell and compile them directly to WebAssembly. Use `renderDiagramSvg` / `renderDiagramCanvas` from `Slidenotes.FRP` (and `svg-builder` when you need custom per-element `data-sn-hover` / `data-sn-action` attributes).
+2. **HTML Composition via Pandoc Slots or HTML Combinator Libraries:**
+   - Keep prose, explanations, and KaTeX math in **Pandoc Markdown slots** (`::: {.slot name="..."}`, `#fragment`, or `src=`) so Pandoc handles Markdown/math compilation and humans can edit slide text effortlessly.
+   - For widget-internal HTML UI (toolbars, buttons, status cards), you can use any HTML library you like; we recommend established combinator libraries such as **`lucid2`** (helper `renderHtml` / `svgToHtml` provided by `Slidenotes.FRP`) or **`blaze-html`** rather than hand-concatenating large HTML templates.
+
+### Example: `diagrams` + `lucid2` Interactive Widget
 
 ```haskell
 import Diagrams.Prelude ((#))
