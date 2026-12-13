@@ -58,8 +58,8 @@ Concretely:
   - `cabal.project` — native GHC 9.12.4 + HLS (`packages: */*.cabal`, source of truth for IDE & native tests).
   - `cabal-wasm.project` — `wasm32-wasi-ghc` / `wasm32-wasi-cabal` target.
   - `cabal-shake.project` — dedicated project file for `shake-slidenotes`.
-- Build **package by package** (`cabal build -j2 <pkg>`) in monorepo mode, using LSP diagnostics before full builds.
-- **Throttle GHC concurrency:** Always pass `-j2` (at most `-j2`, never unbounded `-j`) to `cabal build` / `cabal test` when running from an agent, and **never** run multiple `cabal` or `tilia` processes in parallel, so GHC does not saturate CPU/RAM.
+- Build **package by package** (`cabal build -j5 <pkg>`) in monorepo mode, using LSP diagnostics before full builds.
+- **Throttle GHC concurrency:** Cap `cabal build` / `cabal test` concurrency to roughly half the available CPU cores (e.g., `-j5` on a 10-core machine; never unbounded `-j`), and **never** run multiple `cabal` or `tilia` processes concurrently so GHC does not saturate CPU/RAM.
 - Orchestrate cross-target builds, Wasm post-linking (`post-link.mjs`, `wasm-opt`), deck bundling, and checks through **Shake** (`shake-slidenotes`).
 - Check all `.cabal` files across the monorepo with `bash ./ci/scripts/cabal-check-packages.sh`.
 

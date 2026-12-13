@@ -195,3 +195,7 @@ CLAUDE.local.md
 # Local uncommitted decks & scratch workspace
 local-decks/
 workspace
+
+# Shake build metadata
+_shake/
+.shake/

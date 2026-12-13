@@ -1,0 +1,37 @@
+module Slidenotes.CLISpec
+  ( test_cli
+  )
+where
+
+import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+
+import Slidenotes.CLI (Command (..), formatDiagnostic, parserInfo)
+import Slidenotes.Compiler (CompileDiagnostic (..), DiagSeverity (..))
+
+test_cli :: TestTree
+test_cli =
+  testGroup
+    "Slidenotes.CLI"
+    [ testCase "parses build with default out-dir" $
+        case execParserPure defaultPrefs parserInfo ["build", "slides.md"] of
+          Success cmd -> cmd @?= CmdBuild "slides.md" "dist"
+          other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "parses build with custom -o out-dir" $
+        case execParserPure defaultPrefs parserInfo ["build", "slides.md", "-o", "out"] of
+          Success cmd -> cmd @?= CmdBuild "slides.md" "out"
+          other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "parses check subcommand" $
+        case execParserPure defaultPrefs parserInfo ["check", "slides.md"] of
+          Success cmd -> cmd @?= CmdCheck "slides.md"
+          other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "formats slide diagnostic with 1-based slide index" $
+        let diag =
+              CompileDiagnostic
+                { severity = DiagWarning
+                , slide = Just 2
+                , message = "Unknown attribute"
+                }
+         in formatDiagnostic diag @?= "[WARN] (slide 3) Unknown attribute"
+    ]

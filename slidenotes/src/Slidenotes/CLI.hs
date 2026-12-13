@@ -1,0 +1,131 @@
+-- | Command-line interface for the @slidenotes@ presentation compiler.
+module Slidenotes.CLI
+  ( Command (..)
+  , commandParser
+  , parserInfo
+  , formatDiagnostic
+  , executeCommand
+  , runCLI
+  )
+where
+
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.IO qualified as TIO
+import Options.Applicative
+import System.Directory (createDirectoryIfMissing)
+import System.Exit (exitFailure)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+
+import Slidenotes.Compiler
+  ( CompileDiagnostic (..)
+  , CompileResult (..)
+  , DiagSeverity (..)
+  , compileDeckFile
+  )
+import Slidenotes.Core.Manifest (DeckManifest (..))
+
+-- | Top-level CLI subcommands.
+data Command
+  = CmdBuild !FilePath !FilePath
+  | CmdCheck !FilePath
+  deriving (Show, Eq)
+
+-- | Parser for @slidenotes@ subcommands.
+commandParser :: Parser Command
+commandParser =
+  subparser
+    ( command
+        "build"
+        ( info
+            ( CmdBuild
+                <$> argument
+                  str
+                  ( metavar "SLIDES.md"
+                      <> help "Input Pandoc Markdown slide deck"
+                  )
+                <*> strOption
+                  ( long "out-dir"
+                      <> short 'o'
+                      <> metavar "DIR"
+                      <> value "dist"
+                      <> showDefault
+                      <> help "Output directory for prerendered static HTML"
+                  )
+            )
+            (progDesc "Compile a slide deck to prerendered static HTML")
+        )
+        <> command
+          "check"
+          ( info
+              ( CmdCheck
+                  <$> argument
+                    str
+                    ( metavar "SLIDES.md"
+                        <> help "Input Pandoc Markdown slide deck"
+                    )
+              )
+              ( progDesc
+                  "Validate a slide deck and report diagnostics without writing output"
+              )
+          )
+    )
+
+-- | Full 'Options.Applicative.ParserInfo' with help text.
+parserInfo :: ParserInfo Command
+parserInfo =
+  info
+    (commandParser <**> helper)
+    ( fullDesc
+        <> progDesc
+          "slidenotes — Pandoc Markdown + Haskell FRP presentation compiler"
+    )
+
+-- | Format a 'Slidenotes.Compiler.CompileDiagnostic' for terminal output.
+formatDiagnostic :: CompileDiagnostic -> Text
+formatDiagnostic d =
+  let sev = case d.severity of
+        DiagWarning -> "WARN"
+        DiagError -> "ERROR"
+      loc = maybe "" (\n -> " (slide " <> T.pack (show (n + 1)) <> ")") d.slide
+   in "[" <> sev <> "]" <> loc <> " " <> d.message
+
+-- | Execute a parsed 'Command'.
+executeCommand :: Command -> IO ()
+executeCommand = \case
+  CmdBuild mdPath outDir -> do
+    cr <- runCompile mdPath
+    createDirectoryIfMissing True outDir
+    let outFile = outDir </> "index.html"
+    TIO.writeFile outFile cr.html
+    putStrLn $
+      "Built "
+        <> show (length cr.manifest.slides)
+        <> " slides -> "
+        <> outFile
+  CmdCheck mdPath -> do
+    cr <- runCompile mdPath
+    putStrLn $
+      "OK: "
+        <> show (length cr.manifest.slides)
+        <> " slides, "
+        <> show (length cr.diagnostics)
+        <> " diagnostics."
+
+-- | Parse command-line arguments and execute the requested command.
+runCLI :: IO ()
+runCLI = execParser parserInfo >>= executeCommand
+
+runCompile :: FilePath -> IO CompileResult
+runCompile mdPath = do
+  res <- compileDeckFile mdPath []
+  case res of
+    Left err -> do
+      hPutStrLn stderr ("Compile error: " <> T.unpack err)
+      exitFailure
+    Right cr -> do
+      mapM_ (hPutStrLn stderr . T.unpack . formatDiagnostic) cr.diagnostics
+      if any (\d -> d.severity == DiagError) cr.diagnostics
+        then exitFailure
+        else pure cr

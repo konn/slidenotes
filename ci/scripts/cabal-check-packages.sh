@@ -7,7 +7,8 @@ declare -a invalid=()
 
 set -eux
 
-LOG_FILE=$(readlink -f ./cabal-check-log.log)
+GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+LOG_FILE="$(pwd)/cabal-check-log.log"
 touch "${LOG_FILE}"
 
 trap 'rm -f "${LOG_FILE}"' EXIT
@@ -35,7 +36,7 @@ while read -r CABAL; do
     echo ""
   } >> "${LOG_FILE}"
   popd
-done < <(find . -name '*.cabal' -not -path './dist-newstyle/**')
+done < <(find . -name '*.cabal' -not -path './dist-newstyle/*' -not -path './local-decks/*')
 
 if [ "${FAILS}" -gt 0 ]; then
   {

@@ -253,7 +253,7 @@ Wrapping every bullet list in `::: {.clicks}` is noisy when most slides reveal b
 `slidenotes-compiler` runs Pandoc with `Ext_fenced_divs`, `Ext_bracketed_spans`, `Ext_fenced_code_attributes`, `Ext_inline_code_attributes`, `Ext_header_attributes`, `Ext_link_attributes`, `Ext_tex_math_dollars`, `Ext_raw_html`, **`Ext_markdown_in_html_blocks`**, and **`Ext_markdown_attribute`** enabled by default:
 
 - Whenever an author uses a raw HTML escape hatch (e.g., `<div class="custom-grid">` or `<details>`), Markdown formatting, lists, `$math$`, and Pandoc spans inside the HTML block are still parsed automatically (`markdown_in_html_blocks`).
-- Adding `markdown="0"` on an HTML element opts out when literal raw HTML is explicitly needed (`markdown_attribute`).
+- To pass literal raw HTML verbatim without Markdown parsing, use Pandoc's fenced raw attribute block (```` ```{=html} ... ``` ````) or disable `-markdown_in_html_blocks` in `[markdown] extensions`.
 - **Configurable extensions:** Deck config (`[markdown] extensions = ["+emoji", "-implicit_figures"]`) and frontmatter can enable (`+ext`) or disable (`-ext`) any Pandoc Markdown extension cleanly.
 - **Pandoc Filters:** Because compilation runs on Pandoc's AST (`Pandoc`) before lowering to the compiler-internal slide IR, the pipeline is designed to accept standard Pandoc filters (`[markdown] filters = [...]` — Lua filters, JSON filters, and composable Haskell `Pandoc -> m Pandoc` transforms) prior to slide lowering.
 
@@ -573,18 +573,18 @@ Shake orchestrates both **repository development** and **deck builds**:
 
 ## 8. Implementation Roadmap
 
-### Milestone 0 — Repository & Design Foundation *(Current)*
+### Milestone 0 — Repository & Design Foundation *(Complete)*
 - [x] Initialize `README.md`, `AGENTS.md`, `docs/DESIGN.md`, and `slidenotes` SVG logos.
 - [x] Bundle Haskell agent skills (`.agents/skills/` and `.claude/skills/`).
 - [x] Convert repository to `cabal-scaffold` monorepo layout (`packages: */*.cabal`, `cabal-scaffold.yaml`, `hie.yaml`, `ci/scripts/cabal-check-packages.sh`).
 
-### Milestone 1 — Core Types, Pandoc-to-HTML Compiler & Shake Skeleton
-- Set up multi-project Cabal files (`cabal-common.project`, `cabal.project`, `cabal-wasm.project`, `cabal-shake.project`) and `shake-slidenotes`.
-- Implement `slidenotes-core` (`DeckManifest`, `DeckConfig`, `ShortcutMap`, `StepDirection`, `SyncMessage` protocol types, JSON codecs).
-- Implement `slidenotes-compiler` (Pandoc parser with `markdown_in_html_blocks`, 4-level cascading list policy, list-item attribute lifting, named slots, `#fragment` references & Shake-tracked `src=` includes, internal typed IR validation & click counting, `skylighting` CSS/HTML highlighter, `.sty`/YAML macro loader, YAML/TOML config loader, and static HTML + inline manifest codegen).
-- Add property-based tests (`slidenotes-core` JSON round-trip, click-range monotonicity) and golden tests for Markdown → static HTML output.
+### Milestone 1 — Core Types, Pandoc-to-HTML Compiler & Shake Skeleton *(Complete)*
+- [x] Set up multi-project Cabal files (`cabal-common.project`, `cabal.project`, `cabal-wasm.project`, `cabal-shake.project`) and `shake-slidenotes`.
+- [x] Implement `slidenotes-core` (`DeckManifest`, `DeckConfig`, `ShortcutMap`, `StepDirection`, `SyncMessage` protocol types, JSON codecs).
+- [x] Implement `slidenotes-compiler` (Pandoc parser with `markdown_in_html_blocks`, 4-level cascading list policy, list-item attribute lifting, named slots, `#fragment` references & Shake-tracked `src=` includes, internal typed IR validation & click counting, `skylighting` CSS/HTML highlighter, `.sty`/YAML macro loader, YAML/TOML config loader, and static HTML + inline manifest codegen).
+- [x] Add property-based tests (`falsify`: `slidenotes-core` JSON round-trip, click-range monotonicity, fence-aware slide splitting) and golden tests (`tasty-golden`) for Markdown → static HTML output.
 
-### Milestone 2 — Miso Wasm Runtime & Core Presentation Engine
+### Milestone 2 — Miso Wasm Runtime & Core Presentation Engine *(Next)*
 - Implement `slidenotes-runtime` with Miso 1.15 + `ghc-wasm-compat` (native HLS typecheck + Wasm build).
 - Hydrate prerendered slide `<template>`s & `DeckManifest`, integrate KaTeX JSFFI bridge (including `\click`, `\anim`, `\hl`, `\move` sub-expression macros), logical `1024×576` viewport scaling, auto-spread layout, and custom keyboard shortcuts (fast repeat + `↑`/`↓` breadcrumb stack).
 - Implement slide transitions (`fade`, `swap`, `wipe-*`, `slide-*`, `push`, `zoom`, `magic-move`), per-item Keynote build animations, and FLIP-based **Magic Move** transitions (including code diffs and math sub-expressions).
