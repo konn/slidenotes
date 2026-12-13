@@ -1,0 +1,66 @@
+module Slidenotes.Core.GeometrySpec
+  ( test_geometry
+  )
+where
+
+import Data.Text qualified as T
+import Test.Falsify (Gen, assert, gen, (.$))
+import Test.Falsify.Generator qualified as Gen
+import Test.Falsify.Predicate qualified as P
+import Test.Falsify.Range qualified as Range
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.Falsify (testProperty)
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+
+import Slidenotes.Core.Geometry
+
+genRect :: Gen Rect
+genRect = do
+  x <- fromIntegral <$> Gen.inRange (Range.inclusive (0 :: Int, 900))
+  y <- fromIntegral <$> Gen.inRange (Range.inclusive (0 :: Int, 500))
+  w <- fromIntegral <$> Gen.inRange (Range.inclusive (10 :: Int, 200))
+  h <- fromIntegral <$> Gen.inRange (Range.inclusive (10 :: Int, 120))
+  pure Rect{x, y, w, h}
+
+test_geometry :: TestTree
+test_geometry =
+  testGroup
+    "Slidenotes.Core.Geometry"
+    [ testCase "parseAnchorRef parses #id.side and bare ids" $ do
+        parseAnchorRef "#lhs.south"
+          @?= Just AnchorRef{target = "lhs", side = AnchorSouth}
+        parseAnchorRef "#note.nw"
+          @?= Just AnchorRef{target = "note", side = AnchorNorthWest}
+        parseAnchorRef "box1"
+          @?= Just AnchorRef{target = "box1", side = AnchorAuto}
+        parseAnchorRef "" @?= Nothing
+    , testProperty "AnchorNorth lies above AnchorSouth for every Rect" $ do
+        r <- gen genRect
+        let n = resolveAnchorPoint AnchorNorth 0 r r
+            s = resolveAnchorPoint AnchorSouth 0 r r
+        assert $ P.lt .$ ("north.y", n.y) .$ ("south.y", s.y)
+    , testProperty "computeConnectorPath always emits a valid SVG M-prefixed path" $ do
+        r1 <- gen genRect
+        r2 <- gen genRect
+        bend <- fromIntegral <$> gen (Gen.inRange (Range.inclusive (-45 :: Int, 45)))
+        let spec =
+              ConnectorSpec
+                { fromRef = AnchorRef "a" AnchorAuto
+                , toRef = AnchorRef "b" AnchorAuto
+                , bendDeg = bend
+                , outAngleDeg = Nothing
+                , inAngleDeg = Nothing
+                , elbow = ElbowNone
+                , arrow = ArrowEnd
+                , style = StyleSolid
+                , pad = 4
+                }
+            cp = computeConnectorPath spec r1 r2
+        assert $
+          P.satisfies ("startsWithM", T.isPrefixOf "M ")
+            .$ ("svgD", cp.svgD)
+    , testCase "computeRingGeometry expands bounds symmetrically by pad" $ do
+        let rg = computeRingGeometry RingEllipse 6 Rect{x = 100, y = 200, w = 80, h = 40}
+        rg.bounds @?= Rect{x = 94, y = 194, w = 92, h = 52}
+        assertBool "ellipse uses SVG arc" (" A " `T.isInfixOf` rg.svgD)
+    ]

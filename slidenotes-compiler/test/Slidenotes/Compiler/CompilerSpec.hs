@@ -187,6 +187,44 @@ test_compiler =
                 assertBool "fragment template emitted" ("id=\"sn-frag-side-note\"" `T.isInfixOf` cr.html)
                 assertBool "notes template emitted" ("sn-notes-template" `T.isInfixOf` cr.html)
               _ -> assertFailure "Expected 1 slide"
+    , testCase "lowers .columns, .pin, and TikZ-style .connect / .ring overlays" $ do
+        let md =
+              T.unlines
+                [ "# Layout & Anchors"
+                , ""
+                , "::: {.columns ratio=\"2:3\" gap=32}"
+                , "::: {.column}"
+                , "[Left box]{#lhs}"
+                , ":::"
+                , "::: {.column width=60%}"
+                , "Right box"
+                , ":::"
+                , ":::"
+                , ""
+                , "::: {#note .pin x=680 y=360 w=240 anchor=center .pop click=1}"
+                , "Pinned callout"
+                , ":::"
+                , ""
+                , "::: {.connect from=\"#lhs.south\" to=\"#note.west\" bend=25 arrow=end color=red .draw click=2}"
+                , "Evaluates to"
+                , ":::"
+                , ""
+                , "::: {.ring target=\"#lhs\" shape=ellipse pad=6 .draw click=1}"
+                , ":::"
+                ]
+        res <- compileDeckText defaultCompileOptions md
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr -> do
+            case cr.manifest.slides of
+              [s1] -> do
+                s1.clicksTotal @?= 2
+                assertBool "grid columns" ("sn-columns-grid" `T.isInfixOf` cr.html)
+                assertBool "ratio converted to fr" ("grid-template-columns:2fr 3fr" `T.isInfixOf` cr.html)
+                assertBool "pin positioned in logical px" ("left:680px;top:360px;width:240px;translate:-50% -50%" `T.isInfixOf` cr.html)
+                assertBool "connector data attrs" ("sn-connector" `T.isInfixOf` cr.html && "data-from=\"#lhs.south\"" `T.isInfixOf` cr.html && "data-bend=\"25\"" `T.isInfixOf` cr.html)
+                assertBool "ring data attrs" ("sn-ring" `T.isInfixOf` cr.html && "data-target=\"#lhs\"" `T.isInfixOf` cr.html)
+              _ -> assertFailure "Expected 1 slide"
     , goldenVsStringDiff
         "golden: welcome.md -> prerendered static HTML"
         (\ref new -> ["diff", "-u", ref, new])

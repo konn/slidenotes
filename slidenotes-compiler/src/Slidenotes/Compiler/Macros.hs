@@ -28,6 +28,7 @@ builtinKaTeXMacros =
     , ("\\anim", "\\htmlData{click=#2,anim=#1}{\\htmlClass{sn-click sn-anim-#1}{#3}}")
     , ("\\hl", "\\htmlData{class-at=#1:sn-math-hl}{\\htmlClass{sn-math-hl-target}{#2}}")
     , ("\\move", "\\htmlData{move=#1}{\\htmlClass{sn-move}{#2}}")
+    , ("\\mark", "\\htmlData{anchor=#1}{\\htmlClass{sn-anchor}{#2}}")
     ]
 
 {- | Parse TeX macro definitions (@\\newcommand@, @\\renewcommand@,

@@ -234,6 +234,10 @@ All standard Keynote-style behaviors map to concise Pandoc attributes (no raw HT
 | Chained timing | `{after=0.5s dur=0.4s ease=spring}` | Delays/shapes build relative to its trigger click |
 | Click-conditional class | `{class-at="5..6:mv-on"}` | Toggles `.mv-on` only on clicks 5–6 (replaces Vue `:class`) |
 | Magic Move anchor | `{move="hero-eq"}` or `{#hero-eq .move}` | Morphs position, scale, and opacity across adjacent slides via FLIP |
+| Multi-column layout | `::: {.columns ratio="2:3" gap=32}` / `::: {.column width=40%}` | Responsive Grid/Flex columns on the fixed `1024×576` logical canvas (`layout: two-cols` also supported) |
+| Absolute canvas pin | `::: {.pin x=620 y=140 w=340 anchor=tl}` | Pins any block, image, span, or widget in logical `1024×576` coordinates (`x/y/left/top/right/bottom/w/h/rotate/anchor`) |
+| TikZ-like anchor connector | `::: {.connect from="#a.south" to="#b.west" bend=25 arrow=end .draw click=2}` | Draws SVG paths/arrows/braces between arbitrary DOM or KaTeX `\mark` anchors on the slide overlay SVG |
+| Anchor ring / highlight | `::: {.ring target="#a" shape=ellipse pad=6 .draw click=1}` | Draws an animated SVG ellipse/rounded-box highlight around a DOM or KaTeX anchor |
 | Built-in box / callout | `::: {.box .red label="① Key Idea" click=1}` | Styled semantic containers without custom components |
 | Inline callout bubble | `[Usually omitted]{.callout tail=left .pop click=4 after=0.5s}` | Positioned annotation callout |
 | Speaker notes | `::: notes` ... `:::` or `<!-- ... -->` | Shown only in Presenter View (both syntaxes supported) |
@@ -302,7 +306,8 @@ When transitioning between slide $i$ and slide $i+1$ (when `transition: magic-mo
      - `\anim{pop}{2}{expr}` — reveals `expr` at click 2 with the `.pop` (or `.wipe-right`, `.drop`, `.fade`) build animation.
      - `\hl{5..6}{expr}` — highlights `expr` only on clicks 5–6.
      - `\move{lhs}{expr}` — tags `expr` as a **Magic Move** anchor so an individual term inside an equation glides across slides into its new position!
-     These macros expand to KaTeX `\htmlClass` / `\htmlData` wrappers that the Miso runtime automatically binds to the same click/animation/Magic Move engine as ordinary DOM elements.
+     - `\mark{id}{expr}` — tags `expr` as a named **TikZ-style anchor** (`data-anchor="id"`) so `.connect` / `.arrow` / `.ring` overlays (or FRP `WidgetFrame.anchors`) can draw paths directly to/from individual sub-expressions!
+     These macros expand to KaTeX `\htmlClass` / `\htmlData` wrappers that the Miso runtime automatically binds to the same click/animation/Magic Move/SVG-connector engine as ordinary DOM elements.
 
 ### Syntax Highlighting (`skylighting`)
 
@@ -584,14 +589,14 @@ Shake orchestrates both **repository development** and **deck builds**:
 - [x] Implement `slidenotes-compiler` (Pandoc parser with `markdown_in_html_blocks`, 4-level cascading list policy, list-item attribute lifting, named slots, `#fragment` references & Shake-tracked `src=` includes, internal typed IR validation & click counting, `skylighting` CSS/HTML highlighter, `.sty`/YAML macro loader, YAML/TOML config loader, and static HTML + inline manifest codegen).
 - [x] Add property-based tests (`falsify`: `slidenotes-core` JSON round-trip, click-range monotonicity, fence-aware slide splitting) and golden tests (`tasty-golden`) for Markdown → static HTML output.
 
-### Milestone 2 — Miso Wasm Runtime & Core Presentation Engine *(Next)*
-- Implement `slidenotes-runtime` with Miso 1.15 + `ghc-wasm-compat` (native HLS typecheck + Wasm build).
-- Hydrate prerendered slide `<template>`s & `DeckManifest`, integrate KaTeX JSFFI bridge (including `\click`, `\anim`, `\hl`, `\move` sub-expression macros), logical `1024×576` viewport scaling, auto-spread layout, and custom keyboard shortcuts (fast repeat + `↑`/`↓` breadcrumb stack).
-- Implement slide transitions (`fade`, `swap`, `wipe-*`, `slide-*`, `push`, `zoom`, `magic-move`), per-item Keynote build animations, and FLIP-based **Magic Move** transitions (including code diffs and math sub-expressions).
+### Milestone 2 — Miso Wasm Runtime & Core Presentation Engine *(In Progress)*
+- Implement `slidenotes-runtime` with Miso 1.15 (native GHC HLS typechecking + `wasm32-wasi-ghc` Wasm build).
+- Hydrate prerendered slide `<template>`s & `DeckManifest`, integrate KaTeX JSFFI bridge (including `\click`, `\anim`, `\hl`, `\move`, `\mark` sub-expression macros), logical `1024×576` viewport scaling, multi-column (`.columns`/`two-cols`) & `.pin` absolute positioning, and custom keyboard shortcuts (fast repeat + `↑`/`↓` breadcrumb stack).
+- Implement slide transitions (`fade`, `swap`, `wipe-*`, `slide-*`, `push`, `zoom`, `magic-move`), per-item Keynote build animations, FLIP-based **Magic Move** transitions, and the TikZ-style SVG anchor overlay engine (`.connect`/`.arrow`/`.ring` with `.draw` path animation).
 - Ship `default`, `chalkboard`, and `slidev-compat` CSS themes.
 
 ### Milestone 3 — Dunai FRP Layer, User Cabal Widget Libraries & Graphics Bridges
-- Implement `slidenotes-frp` (`WidgetFrame`, `stepProgress`, forward-ease/backward-snap invariant, Reanimate-like time combinators, `ThemePalette` binding).
+- Implement `slidenotes-frp` (`WidgetFrame` including measured `anchors :: Map Text Rect`, `stepProgress`, forward-ease/backward-snap invariant, Reanimate-like time combinators, `ThemePalette` binding).
 - Implement `msfCanvasComponent` & `msfSvgComponent` in `slidenotes-runtime` using `Miso.Canvas` and `Miso.Subscription.RAF`, plus slot/overlay injection into widgets.
 - Add `diagrams` (Canvas 2D & SVG) and `Rasterific` rendering bridges.
 - Implement `slidenotes init --with-haskell` / `slidenotes add-widgets` scaffolding a user-facing Cabal widget library with full HLS support.

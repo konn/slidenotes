@@ -38,4 +38,5 @@ test_macros =
         assertBool "\\anim present" (Map.member "\\anim" builtinKaTeXMacros)
         assertBool "\\hl present" (Map.member "\\hl" builtinKaTeXMacros)
         assertBool "\\move present" (Map.member "\\move" builtinKaTeXMacros)
+        assertBool "\\mark present" (Map.member "\\mark" builtinKaTeXMacros)
     ]

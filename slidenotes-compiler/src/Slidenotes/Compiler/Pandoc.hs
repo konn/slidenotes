@@ -602,6 +602,14 @@ lowerSlideBlocks baseDir slideIdx readerOpts writerOpts policy blocks = do
       Div attr@(_, cls, _) inner
         | "widget" `elem` cls ->
             lowerWidget baseDir slideIdx writerOpts pol depth st attr inner
+        | "connect" `elem` cls || "connector" `elem` cls || "arrow" `elem` cls ->
+            lowerConnector slideIdx pol depth st attr inner
+        | "ring" `elem` cls ->
+            lowerRing slideIdx pol depth st attr inner
+        | "columns" `elem` cls ->
+            lowerColumns slideIdx pol depth st attr inner
+        | "column" `elem` cls ->
+            lowerColumn slideIdx pol depth st attr inner
       Div (ident, cls, kvs) inner
         | "incremental" `elem` cls || "clicks" `elem` cls -> do
             let pol' = overridePolicyFromAttrs True pol cls kvs
@@ -685,6 +693,170 @@ lowerSlideBlocks baseDir slideIdx readerOpts writerOpts policy blocks = do
           liTag = "<li" <> renderHtmlAttrs liAttr <> ">" <> itemHtml <> "</li>"
       (moreTags, st3) <- lowerListItems pol depth st2 rest
       pure (liTag : moreTags, st3)
+
+    lowerColumns
+      :: Int
+      -> ListPolicy
+      -> Int
+      -> LowerState
+      -> Attr
+      -> [Block]
+      -> IO ([Block], LowerState)
+    lowerColumns sIdx pol depth st (ident, cls, kvs) inner = do
+      let (baseAttr, st1) = lowerAttrs sIdx st (ident, cls, kvs)
+          (_, cls1, kvs1) = baseAttr
+          mRatio = lookup "ratio" kvs1
+          mCols = lookup "cols" kvs1
+          mGap = lookup "gap" kvs1
+          mAlign = lookup "align" kvs1
+          gridTemplate =
+            case mCols of
+              Just c -> Just ("grid-template-columns:" <> c)
+              Nothing ->
+                fmap
+                  (\r -> "grid-template-columns:" <> parseColumnRatio r)
+                  mRatio
+          isGrid = isJust gridTemplate
+          styleParts =
+            catMaybes
+              [ gridTemplate
+              , fmap (\g -> "gap:" <> normalizeCssLength g) mGap
+              , fmap (\a -> "align-items:" <> a) mAlign
+              ]
+          cls2 =
+            (if isGrid then ("sn-columns-grid" :) else id)
+              ("sn-columns" : filter (/= "columns") cls1)
+          kvs2 =
+            appendInlineStyle styleParts $
+              filter
+                (\(k, _) -> k `notElem` ["ratio", "cols", "gap", "align"])
+                kvs1
+      (inner', st2) <- goBlocks pol depth st1 inner
+      pure ([Div (ident, cls2, kvs2) inner'], st2)
+
+    lowerColumn
+      :: Int
+      -> ListPolicy
+      -> Int
+      -> LowerState
+      -> Attr
+      -> [Block]
+      -> IO ([Block], LowerState)
+    lowerColumn sIdx pol depth st (ident, cls, kvs) inner = do
+      let (baseAttr, st1) = lowerAttrs sIdx st (ident, cls, kvs)
+          (_, cls1, kvs1) = baseAttr
+          mWidth = lookup "width" kvs1 `orElse` lookup "w" kvs1
+          styleParts =
+            case mWidth of
+              Nothing -> []
+              Just w ->
+                let len = normalizeCssLength w
+                 in ["flex:0 0 " <> len, "width:" <> len]
+          cls2 = "sn-column" : filter (/= "column") cls1
+          kvs2 =
+            appendInlineStyle styleParts $
+              filter (\(k, _) -> k `notElem` ["width", "w"]) kvs1
+      (inner', st2) <- goBlocks pol depth st1 inner
+      pure ([Div (ident, cls2, kvs2) inner'], st2)
+
+    lowerConnector
+      :: Int
+      -> ListPolicy
+      -> Int
+      -> LowerState
+      -> Attr
+      -> [Block]
+      -> IO ([Block], LowerState)
+    lowerConnector sIdx pol depth st (ident, cls, kvs) inner = do
+      let (baseAttr, st1) = lowerAttrs sIdx st (ident, cls, kvs)
+          (_, cls1, kvs1) = baseAttr
+          mFrom = lookup "from" kvs1
+          mTo = lookup "to" kvs1
+          stDiag =
+            if isJust mFrom && isJust mTo
+              then st1
+              else
+                addDiag
+                  ( CompileDiagnostic
+                      DiagError
+                      (Just sIdx)
+                      "Connector block requires both from=\"...\" and to=\"...\" attributes"
+                  )
+                  st1
+          defaultArrow = if "arrow" `elem` cls then Just "end" else Nothing
+          arrowVal = lookup "arrow" kvs1 `orElse` defaultArrow
+          dataPairs =
+            catMaybes
+              [ ("data-from",) <$> mFrom
+              , ("data-to",) <$> mTo
+              , ("data-bend",) <$> lookup "bend" kvs1
+              , ("data-out",) <$> lookup "out" kvs1
+              , ("data-in",) <$> lookup "in" kvs1
+              , ("data-elbow",) <$> lookup "elbow" kvs1
+              , ("data-arrow",) <$> arrowVal
+              , ("data-line-style",)
+                  <$> (lookup "line" kvs1 `orElse` lookup "style" kvs1)
+              , ("data-color",) <$> lookup "color" kvs1
+              , ("data-stroke",) <$> lookup "stroke" kvs1
+              , ("data-pad",) <$> lookup "pad" kvs1
+              ]
+          consumedKeys =
+            [ "from"
+            , "to"
+            , "bend"
+            , "out"
+            , "in"
+            , "elbow"
+            , "arrow"
+            , "line"
+            , "style"
+            , "color"
+            , "stroke"
+            , "pad"
+            ]
+          cls2 =
+            "sn-connector"
+              : filter (`notElem` ["connect", "connector", "arrow"]) cls1
+          kvs2 = filter (\(k, _) -> k `notElem` consumedKeys) kvs1 <> dataPairs
+      (inner', st2) <- goBlocks pol depth stDiag inner
+      pure ([Div (ident, cls2, kvs2) inner'], st2)
+
+    lowerRing
+      :: Int
+      -> ListPolicy
+      -> Int
+      -> LowerState
+      -> Attr
+      -> [Block]
+      -> IO ([Block], LowerState)
+    lowerRing sIdx pol depth st (ident, cls, kvs) inner = do
+      let (baseAttr, st1) = lowerAttrs sIdx st (ident, cls, kvs)
+          (_, cls1, kvs1) = baseAttr
+          mTarget = lookup "target" kvs1 `orElse` lookup "on" kvs1
+          stDiag =
+            if isJust mTarget
+              then st1
+              else
+                addDiag
+                  ( CompileDiagnostic
+                      DiagError
+                      (Just sIdx)
+                      "Ring block requires target=\"#id\" attribute"
+                  )
+                  st1
+          dataPairs =
+            catMaybes
+              [ ("data-target",) <$> mTarget
+              , ("data-shape",) <$> lookup "shape" kvs1
+              , ("data-pad",) <$> lookup "pad" kvs1
+              , ("data-color",) <$> lookup "color" kvs1
+              , ("data-stroke",) <$> lookup "stroke" kvs1
+              ]
+          consumedKeys = ["target", "on", "shape", "pad", "color", "stroke"]
+          cls2 = "sn-ring" : filter (/= "ring") cls1
+          kvs2 = filter (\(k, _) -> k `notElem` consumedKeys) kvs1 <> dataPairs
+      (inner', st2) <- goBlocks pol depth stDiag inner
+      pure ([Div (ident, cls2, kvs2) inner'], st2)
 
     lowerWidget
       :: FilePath
@@ -977,12 +1149,49 @@ lowerAttrs slideIdx st (ident, cls, kvs) =
       mAfter = lookup "after" kvs
       mDur = lookup "dur" kvs
       mEase = lookup "ease" kvs
+      mMark = lookup "mark" kvs
+      isPin = "pin" `elem` cls || "abs" `elem` cls
+      pinStyles =
+        if not isPin
+          then []
+          else
+            catMaybes
+              [ fmap (\v -> "left:" <> normalizeCssLength v) (lookup "x" kvs `orElse` lookup "left" kvs)
+              , fmap (\v -> "top:" <> normalizeCssLength v) (lookup "y" kvs `orElse` lookup "top" kvs)
+              , fmap (\v -> "right:" <> normalizeCssLength v) (lookup "right" kvs)
+              , fmap (\v -> "bottom:" <> normalizeCssLength v) (lookup "bottom" kvs)
+              , fmap (\v -> "width:" <> normalizeCssLength v) (lookup "w" kvs `orElse` lookup "width" kvs)
+              , fmap (\v -> "height:" <> normalizeCssLength v) (lookup "h" kvs `orElse` lookup "height" kvs)
+              , fmap (\v -> "z-index:" <> v) (lookup "z" kvs `orElse` lookup "z-index" kvs)
+              , fmap (\v -> "rotate:" <> normalizeCssAngle v) (lookup "rotate" kvs)
+              , lookup "anchor" kvs >>= pinAnchorTranslate
+              ]
+      pinConsumed =
+        if not isPin
+          then []
+          else
+            [ "x"
+            , "y"
+            , "left"
+            , "top"
+            , "right"
+            , "bottom"
+            , "w"
+            , "width"
+            , "h"
+            , "height"
+            , "z"
+            , "z-index"
+            , "rotate"
+            , "anchor"
+            ]
       st2 = bumpFromClassAt mClassAt st1
       extraKvs =
         catMaybes
           [ (\c -> ("data-click", renderClickSpec c)) <$> mClickSpec
           , (\a -> ("data-anim", renderBuildAnim a)) <$> mAnim
           , ("data-move",) <$> mMove
+          , ("data-anchor",) <$> mMark
           , ("data-class-at",) <$> mClassAt
           , ("data-delay",) <$> mAfter
           , ("data-dur",) <$> mDur
@@ -994,22 +1203,27 @@ lowerAttrs slideIdx st (ident, cls, kvs) =
             else id
         )
           . (if isJust mMove then ("sn-move" :) else id)
-          $ filter (`notElem` ["click", "always"]) cls
-      cleanedKvs =
+          . (if isJust mMark then ("sn-anchor" :) else id)
+          . (if isPin then ("sn-pin" :) else id)
+          $ filter (`notElem` ["click", "always", "pin", "abs"]) cls
+      baseKvs =
         filter
           ( \(k, _) ->
               k
-                `notElem` [ "click"
-                          , "anim"
-                          , "move"
-                          , "class-at"
-                          , "after"
-                          , "dur"
-                          , "ease"
-                          ]
+                `notElem` ( [ "click"
+                            , "anim"
+                            , "move"
+                            , "mark"
+                            , "class-at"
+                            , "after"
+                            , "dur"
+                            , "ease"
+                            ]
+                              <> pinConsumed
+                          )
           )
           kvs
-          <> extraKvs
+      cleanedKvs = appendInlineStyle pinStyles baseKvs <> extraKvs
    in ((ident, cleanedCls, cleanedKvs), st2)
 
 resolveClickAttr
@@ -1186,3 +1400,71 @@ escapeHtmlText =
 escapeHtmlAttr :: Text -> Text
 escapeHtmlAttr =
   T.replace "\"" "&quot;" . escapeHtmlText
+
+parseColumnRatio :: Text -> Text
+parseColumnRatio raw =
+  let parts = map T.strip (T.splitOn ":" raw)
+      toFr p =
+        case readMaybe (T.unpack p) :: Maybe Double of
+          Just _ -> p <> "fr"
+          Nothing -> p
+   in T.unwords (map toFr parts)
+
+normalizeCssLength :: Text -> Text
+normalizeCssLength raw =
+  let s = T.strip raw
+   in case readMaybe (T.unpack s) :: Maybe Double of
+        Just _ -> s <> "px"
+        Nothing -> s
+
+normalizeCssAngle :: Text -> Text
+normalizeCssAngle raw =
+  let s = T.strip raw
+   in case readMaybe (T.unpack s) :: Maybe Double of
+        Just _ -> s <> "deg"
+        Nothing -> s
+
+pinAnchorTranslate :: Text -> Maybe Text
+pinAnchorTranslate raw = case T.toLower (T.strip raw) of
+  "tl" -> Nothing
+  "top-left" -> Nothing
+  "nw" -> Nothing
+  "tc" -> Just "translate:-50% 0"
+  "top-center" -> Just "translate:-50% 0"
+  "n" -> Just "translate:-50% 0"
+  "tr" -> Just "translate:-100% 0"
+  "top-right" -> Just "translate:-100% 0"
+  "ne" -> Just "translate:-100% 0"
+  "cl" -> Just "translate:0 -50%"
+  "center-left" -> Just "translate:0 -50%"
+  "w" -> Just "translate:0 -50%"
+  "center" -> Just "translate:-50% -50%"
+  "c" -> Just "translate:-50% -50%"
+  "cr" -> Just "translate:-100% -50%"
+  "center-right" -> Just "translate:-100% -50%"
+  "e" -> Just "translate:-100% -50%"
+  "bl" -> Just "translate:0 -100%"
+  "bottom-left" -> Just "translate:0 -100%"
+  "sw" -> Just "translate:0 -100%"
+  "bc" -> Just "translate:-50% -100%"
+  "bottom-center" -> Just "translate:-50% -100%"
+  "s" -> Just "translate:-50% -100%"
+  "br" -> Just "translate:-100% -100%"
+  "bottom-right" -> Just "translate:-100% -100%"
+  "se" -> Just "translate:-100% -100%"
+  _ -> Nothing
+
+appendInlineStyle :: [Text] -> [(Text, Text)] -> [(Text, Text)]
+appendInlineStyle [] kvs = kvs
+appendInlineStyle parts kvs =
+  let added = T.intercalate ";" parts
+   in case lookup "style" kvs of
+        Nothing -> kvs <> [("style", added)]
+        Just existing ->
+          let merged =
+                if T.null (T.strip existing)
+                  then added
+                  else existing <> ";" <> added
+           in map
+                (\(k, v) -> if k == "style" then ("style", merged) else (k, v))
+                kvs

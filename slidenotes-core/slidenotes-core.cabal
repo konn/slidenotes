@@ -56,6 +56,7 @@ library
   -- cabal-gild: discover src --exclude=src/**/Internal.hs --exclude=src/**/Internal/**/*.hs
   exposed-modules:
     Slidenotes.Core
+    Slidenotes.Core.Geometry
     Slidenotes.Core.Manifest
     Slidenotes.Core.Protocol
     Slidenotes.Core.Types
@@ -74,6 +75,7 @@ test-suite slidenotes-core-test
   hs-source-dirs: test
   -- cabal-gild: discover test --exclude=test/Test.hs
   other-modules:
+    Slidenotes.Core.GeometrySpec
     Slidenotes.Core.ManifestSpec
     Slidenotes.Core.ProtocolSpec
     Slidenotes.Core.TypesSpec
