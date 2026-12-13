@@ -606,7 +606,7 @@ Shake orchestrates both **repository development** and **deck builds**:
 - [x] Implement Presenter View (`/presenter`), LAN Remote (`/remote`), `BroadcastChannel` + WebSocket dual sync, virtual laser pointer, and per-slide vector ink overlay (ephemeral by default; pen, highlighter, eraser, undo, clear, optional persistence).
 - [x] Implement `?print` print mode (`--with-clicks`, `--with-notes`, `window.__slidenotesReady`) and pure-Haskell headless Chrome/Chromium CDP PDF exporter (`slidenotes export-pdf`).
 
-### Milestone 5 — Authoring Agent Skill, Showcase & Polish
-- Author and bundle the distributable **`slidenotes` Authoring Agent Skill** (`skills/slidenotes/SKILL.md` + DSL/animation/widget references) for Claude Code, ChatGPT/Codex, and Antigravity, wired into `slidenotes init`.
-- Build a comprehensive showcase deck under `examples/` exercising the full feature set (custom themes & bullets, KaTeX sub-expression animations & macros, `DerivationTree`, `StepCanvas` easing diagrams, interactive graph morphing, stepped code traces, slide transitions, and Magic Move).
-- Optimize Wasm bundle size (`wasm-opt`, dead-code elimination), publish prebuilt generic runtime for Pure Markdown mode, and write user tutorials for both human-first and agent-first workflows.
+### Milestone 5 — Authoring Agent Skill, Showcase & Standalone Custom-Widget Deck *(Complete)*
+- [x] Author and bundle the distributable **`slidenotes` Authoring Agent Skill** (`skills/slidenotes/SKILL.md` + DSL/animation/widget references) for Claude Code, ChatGPT/Codex, and Antigravity.
+- [x] Support deck-local custom Wasm runtimes (`<deck>/_build/wasm/`) and `custom.css` in `slidenotes build`/`serve`/`export-pdf` and `slidenotes init --with-haskell`.
+- [x] Build a public showcase deck (`examples/showcase/`) and a standalone custom-widget slide project (`examples/cdcl-sat-solvers/`) exercising interactive Haskell/Wasm Dunai widgets.

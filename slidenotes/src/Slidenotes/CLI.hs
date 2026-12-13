@@ -21,7 +21,7 @@ import System.Directory
   , doesFileExist
   )
 import System.Exit (exitFailure)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO (hPutStrLn, stderr)
 
 import Slidenotes.CLI.Scaffold
@@ -292,38 +292,71 @@ buildDeckToDir mdPath outDir = do
   cr <- runCompile mdPath
   createDirectoryIfMissing True outDir
   TIO.writeFile (outDir </> "index.html") cr.html
-  bundleDeckAssets cr.manifest.config.theme outDir
+  bundleDeckAssets (takeDirectory mdPath) cr.manifest.config.theme outDir
   pure cr
 
 -- | Parse command-line arguments and execute the requested command.
 runCLI :: IO ()
 runCLI = execParser parserInfo >>= executeCommand
 
-bundleDeckAssets :: Text -> FilePath -> IO ()
-bundleDeckAssets themeName outDir = do
-  copyIfExists ("themes" </> "base.css") (outDir </> "base.css")
-  let chosenTheme = "themes" </> (T.unpack themeName <> ".css")
-  hasChosen <- doesFileExist chosenTheme
-  if hasChosen
-    then copyFile chosenTheme (outDir </> "theme.css")
-    else copyIfExists ("themes" </> "default.css") (outDir </> "theme.css")
+bundleDeckAssets :: FilePath -> Text -> FilePath -> IO ()
+bundleDeckAssets deckDir themeName outDir = do
+  copyFirstExists
+    [ "themes" </> "base.css"
+    , deckDir </> ".." </> ".." </> "themes" </> "base.css"
+    ]
+    (outDir </> "base.css")
+  let themeFile = T.unpack themeName
+      themeCandidates =
+        [ deckDir </> themeFile
+        , "themes" </> (themeFile <> ".css")
+        , deckDir </> ".." </> ".." </> "themes" </> (themeFile <> ".css")
+        , "themes" </> "default.css"
+        , deckDir </> ".." </> ".." </> "themes" </> "default.css"
+        ]
+  copyFirstExists themeCandidates (outDir </> "theme.css")
+  let customCss = deckDir </> "custom.css"
+  hasCustom <- doesFileExist customCss
+  when hasCustom $ do
+    extra <- TIO.readFile customCss
+    hasThemeOut <- doesFileExist (outDir </> "theme.css")
+    baseCss <-
+      if hasThemeOut
+        then TIO.readFile (outDir </> "theme.css")
+        else pure ""
+    TIO.writeFile (outDir </> "theme.css") (baseCss <> "\n" <> extra)
   let rtOut = outDir </> "runtime"
   createDirectoryIfMissing True rtOut
-  copyIfExists ("assets" </> "runtime" </> "boot.mjs") (rtOut </> "boot.mjs")
-  copyIfExists
-    ("assets" </> "runtime" </> "dom-bridge.mjs")
+  copyFirstExists
+    [ "assets" </> "runtime" </> "boot.mjs"
+    , deckDir </> ".." </> ".." </> "assets" </> "runtime" </> "boot.mjs"
+    ]
+    (rtOut </> "boot.mjs")
+  copyFirstExists
+    [ "assets" </> "runtime" </> "dom-bridge.mjs"
+    , deckDir </> ".." </> ".." </> "assets" </> "runtime" </> "dom-bridge.mjs"
+    ]
     (rtOut </> "dom-bridge.mjs")
-  copyIfExists
-    ("_build" </> "wasm" </> "slidenotes-runtime.wasm")
+  copyFirstExists
+    [ deckDir </> "_build" </> "wasm" </> "slidenotes-runtime.wasm"
+    , "_build" </> "wasm" </> "slidenotes-runtime.wasm"
+    , deckDir </> ".." </> ".." </> "_build" </> "wasm" </> "slidenotes-runtime.wasm"
+    ]
     (rtOut </> "slidenotes-runtime.wasm")
-  copyIfExists
-    ("_build" </> "wasm" </> "ghc_wasm_jsffi.js")
+  copyFirstExists
+    [ deckDir </> "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
+    , "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
+    , deckDir </> ".." </> ".." </> "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
+    ]
     (rtOut </> "ghc_wasm_jsffi.js")
 
-copyIfExists :: FilePath -> FilePath -> IO ()
-copyIfExists src dst = do
+copyFirstExists :: [FilePath] -> FilePath -> IO ()
+copyFirstExists [] _ = pure ()
+copyFirstExists (src : rest) dst = do
   exists <- doesFileExist src
-  when exists (copyFile src dst)
+  if exists
+    then copyFile src dst
+    else copyFirstExists rest dst
 
 runCompile :: FilePath -> IO CompileResult
 runCompile mdPath = do

@@ -33,6 +33,12 @@ Always follow `/haskell`'s workflow and **Completion Gate** before declaring any
 - **Browser time (GHC Wasm + JSFFI):** Hydrate prerendered slide HTML & `DeckManifest`, render KaTeX, drive animations/Magic Move/FRP widgets, and coordinate live presentation features (presenter script, LAN remote, laser, ephemeral/persistent ink).
 - Maintain native GHC / HLS compatibility for `slidenotes-runtime` via `ghc-wasm-compat` so IDE tooling works on every module.
 
+### Generic Core vs. Deck-Specific Demos & Examples
+- Core libraries (`slidenotes-core`, `slidenotes-frp`, `slidenotes-compiler`, `slidenotes-runtime`, `slidenotes-server`, `slidenotes`) and built-in themes (`themes/`) MUST stay **strictly generic and domain-agnostic**.
+- **Never** place talk-specific or domain-specific widgets, demo logic, or custom CSS (e.g., CDCL SAT solver demos, domain puzzles, or one-off visualizations) inside core library source trees (`slidenotes-frp/src/`, `slidenotes-runtime/src/`, `themes/base.css`, etc.).
+- If a small package-coupled demo component must live inside a package, isolate it in a separate non-default Cabal component (e.g., an internal sublibrary or executable gated behind a `flag` with `default: False`, `manual: True`) so it is never built or exposed by default.
+- Substantial demos and real presentation decks MUST live as **independent projects under `examples/<deck-name>/`** with their own `.cabal`, `cabal.project`, `cabal-wasm.project`, `hie.yaml`, `custom.css`, `src/`, `app/Main.hs` (invoking `startSlidenotesWith`), and `test/`—consuming `slidenotes-frp` and `slidenotes-runtime` exactly as an end user does.
+
 ### Dual Human-First & Agent-First Authoring Ergonomics
 When designing DSL syntax, themes, built-in widgets, or example decks, optimize for **both**:
 1. Humans writing Markdown from scratch and adding diagrams/widgets incrementally (by hand or via an agent).

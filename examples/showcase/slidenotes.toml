@@ -1,0 +1,21 @@
+[deck]
+title = "slidenotes — Interactive Presentations in Haskell + Wasm"
+theme = "default"
+aspect_ratio = "16/9"
+canvas_width = 1024
+transition = "fade"
+
+[deck.lists]
+incremental = false
+depth = 1
+animation = "fade"
+
+[math]
+macros_files = ["macros.sty"]
+
+[code]
+theme = "pygments"
+
+[presenter]
+enabled = true
+timer_minutes = 15

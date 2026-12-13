@@ -116,26 +116,27 @@ easingCurveWidget =
 
 - **[`docs/DESIGN.md`](docs/DESIGN.md)** — Full architectural design, Miso + Dunai single-source-of-truth rationale, Pandoc Markdown DSL specification, theming, presenter protocol, Shake/Wasm pipeline, and milestones.
 - **[`AGENTS.md`](AGENTS.md)** — Contributor and coding-agent guidelines, bundled Haskell skills, formatting (`tilia`, `cabal-gild`), testing, and soundness gates.
+- **[`skills/slidenotes/SKILL.md`](skills/slidenotes/SKILL.md)** — Distributable Authoring Agent Skill for Claude Code, ChatGPT/Codex, and Antigravity.
+- **[`examples/showcase/`](examples/showcase/)** — Pure-Markdown showcase deck exercising layouts, KaTeX macros, anchor connectors, stepped code highlights, and built-in Dunai FRP widgets.
+- **[`examples/cdcl-sat-solvers/`](examples/cdcl-sat-solvers/)** — Standalone custom-widget slide project (independent `.cabal` package + custom Wasm runtime + native unit tests) recreating a full Japanese CDCL SAT solver lecture with three interactive Haskell/Wasm demos.
 
 ---
 
 ## Project Status
 
-**slidenotes** is currently in its **initial design and bootstrap phase (Milestone 0 → Milestone 1)**.
+All core milestones (**Milestone 0 through Milestone 5**) are implemented:
 
-Planned milestones (see [`docs/DESIGN.md`](docs/DESIGN.md#8-implementation-roadmap) for details):
-
-1. **M1 — Core Types, Pandoc-to-HTML Compiler & Shake Skeleton:** Multi-package Cabal + Shake setup, `slidenotes-core` (manifest, config, sync protocol), and `slidenotes-compiler` (Pandoc + `skylighting` + `.sty` macros + TOML/YAML config → prerendered static HTML).
-2. **M2 — Miso Wasm Runtime & Core Engine:** Slide rendering, KaTeX bridge, Keynote build animations, FLIP Magic Move, customizable shortcuts, built-in & Slidev-compatible themes.
-3. **M3 — Dunai FRP, Cabal Widget Libraries & Graphics Bridges:** `slidenotes-frp`, `Miso.Canvas` + `rAFSub` widget host, `diagrams`/`Rasterific` adapters, `slidenotes init --with-haskell` (IDE/HLS-ready Cabal widget libraries), and built-in pedagogical widgets (`DerivationTree`, `CodeTrace`, `StepTable`, `Callout`, `Box`).
-4. **M4 — Live Presenter, Remote & PDF Export:** Warp + WebSockets live server, LAN presenter remote, virtual laser pointer, ephemeral/persistent vector ink, and `?print` / `slidenotes export pdf` (headless Chrome CDP).
-5. **M5 — Authoring Agent Skill, Showcase & Polish:** Distributable `skills/slidenotes/` Agent Skill for Claude/ChatGPT/Antigravity, end-to-end showcase deck, Wasm bundle optimization, and authoring guides.
+1. **M1 — Core Types, Pandoc-to-HTML Compiler & Shake Skeleton *(Complete)*:** Multi-package Cabal + Shake setup, `slidenotes-core`, and `slidenotes-compiler` (Pandoc + `skylighting` + `.sty`/YAML macros + TOML/YAML config + 4-level cascading list policy → prerendered static HTML).
+2. **M2 — Miso Wasm Runtime & Core Engine *(Complete)*:** `slidenotes-runtime` (Miso 1.15 on native GHC & `wasm32-wasi`), KaTeX bridge, Keynote builds, FLIP Magic Move, TikZ-style SVG anchor overlays, customizable shortcuts, built-in & Slidev-compatible themes.
+3. **M3 — Dunai FRP, Cabal Widget Libraries & Graphics Bridges *(Complete)*:** `slidenotes-frp` (`StepCanvas`, easing curves, `Scene`, `WidgetEvent` interactive routing, `statefulWidget`), `slidenotes init --with-haskell` / `slidenotes add-widgets`, and built-in pedagogical widgets.
+4. **M4 — Live Presenter, Remote & PDF Export *(Complete)*:** `slidenotes-server` (Warp + WebSockets), Presenter View (`/presenter`), LAN Remote (`/remote`), `BroadcastChannel` + WebSocket sync, virtual laser pointer, vector ink overlay, and `?print` / `slidenotes export-pdf` (zero-Node headless Chrome CDP).
+5. **M5 — Authoring Agent Skill, Showcase & Standalone Custom-Widget Deck *(Complete)*:** Distributable `skills/slidenotes/` Agent Skill, `examples/showcase/`, and standalone `examples/cdcl-sat-solvers/` interactive CDCL deck project.
 
 ---
 
-## Development
+## Quick Start & Development
 
-Prerequisites (target toolchain):
+Prerequisites:
 
 - **GHC 9.12.4** and **Cabal 3.14+** (see `cabal.project.freeze`)
 - **GHC WebAssembly backend** (`wasm32-wasi-ghc` / `wasm32-wasi-cabal`, for Wasm runtime builds)
@@ -145,14 +146,18 @@ Prerequisites (target toolchain):
 ```sh
 # Format before building
 tilia inplace
-cabal-gild --io slidenotes/slidenotes.cabal
 
-# Build and run tests (native monorepo)
-cabal build slidenotes-core
-cabal test slidenotes-core
+# Run native test suites across the monorepo
+cabal test -j5 all
+
+# Build the generic Wasm browser runtime via Shake
+cabal run -j5 shake-slidenotes -- build-wasm
+
+# Build, check, serve, or export a deck
+cabal run -j5 slidenotes -- build examples/showcase/slides.md -o _build/showcase-dist
+cabal run -j5 slidenotes -- serve examples/showcase/slides.md --port 3030
+cabal run -j5 slidenotes -- export-pdf examples/showcase/slides.md -o showcase.pdf
 ```
-
-*(Once `shake-slidenotes` is scaffolded in Milestone 1, repository and deck builds will be driven through Shake targets such as `shake build-native`, `shake build-wasm`, and `shake check`.)*
 
 ---
 

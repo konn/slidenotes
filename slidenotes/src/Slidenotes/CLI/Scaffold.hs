@@ -43,11 +43,13 @@ scaffoldDeck opts = do
 scaffoldHaskellWidgets :: FilePath -> IO [FilePath]
 scaffoldHaskellWidgets dir = do
   createDirectoryIfMissing True (dir </> "src")
+  createDirectoryIfMissing True (dir </> "app")
   c1 <- writeIfMissing (dir </> "slidenotes-widgets.cabal") sampleWidgetsCabal
   c2 <- writeIfMissing (dir </> "cabal.project") sampleWidgetsProject
   c3 <- writeIfMissing (dir </> "hie.yaml") sampleHieYaml
   c4 <- writeIfMissing (dir </> "src" </> "Widgets.hs") sampleWidgetsHs
-  pure (c1 <> c2 <> c3 <> c4)
+  c5 <- writeIfMissing (dir </> "app" </> "Main.hs") sampleWidgetsMainHs
+  pure (c1 <> c2 <> c3 <> c4 <> c5)
 
 writeIfMissing :: FilePath -> Text -> IO [FilePath]
 writeIfMissing path content = do
@@ -147,9 +149,24 @@ sampleWidgetsCabal =
     , "  build-depends:"
     , "    base >=4.18 && <5,"
     , "    containers >=0.6 && <0.9,"
+    , "    dunai >=0.13 && <0.15,"
     , "    slidenotes-core >=0.1 && <0.2,"
     , "    slidenotes-frp >=0.1 && <0.2,"
     , "    text >=2.0 && <2.2,"
+    , ""
+    , "executable slidenotes-deck-runtime"
+    , "  hs-source-dirs: app"
+    , "  main-is: Main.hs"
+    , "  default-language: GHC2021"
+    , "  if arch(wasm32)"
+    , "    ghc-options:"
+    , "      -no-hs-main"
+    , "      -optl-mexec-model=reactor"
+    , "      \"-optl-Wl,--export=hs_start\""
+    , "  build-depends:"
+    , "    base >=4.18 && <5,"
+    , "    slidenotes-runtime >=0.1 && <0.2,"
+    , "    slidenotes-widgets,"
     ]
 
 sampleWidgetsProject :: Text
@@ -165,6 +182,27 @@ sampleHieYaml =
     , "  cabal:"
     , "    - path: \"./src\""
     , "      component: \"lib:slidenotes-widgets\""
+    , "    - path: \"./app\""
+    , "      component: \"exe:slidenotes-deck-runtime\""
+    ]
+
+sampleWidgetsMainHs :: Text
+sampleWidgetsMainHs =
+  T.unlines
+    [ "{-# LANGUAGE CPP #-}"
+    , ""
+    , "module Main (main) where"
+    , ""
+    , "import Slidenotes.Runtime (startSlidenotesWith)"
+    , "import Widgets (customWidgets)"
+    , ""
+    , "#ifdef wasm32_HOST_ARCH"
+    , "-- SAFETY: Exported GHC Wasm reactor entry point called once by boot.mjs."
+    , "foreign export javascript \"hs_start\" main :: IO ()"
+    , "#endif"
+    , ""
+    , "main :: IO ()"
+    , "main = startSlidenotesWith customWidgets"
     ]
 
 sampleWidgetsHs :: Text
