@@ -11,7 +11,7 @@ import Graphics.Svg qualified as Svg
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase)
 
-import Slidenotes.Core.Geometry (Point (..))
+import Slidenotes.Core.Geometry (Point2 (..))
 import Slidenotes.Core.Types (StepDirection (..))
 import Slidenotes.FRP.Scene
 import Slidenotes.FRP.StepCanvas (runWidgetFrames)

@@ -1,11 +1,31 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DeriveTraversable #-}
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | Pure logical-canvas geometry and TikZ-style anchor path computation shared
 -- between the browser runtime (@slidenotes-runtime@) and FRP widgets
--- (@slidenotes-frp@).
+-- (@slidenotes-frp@). Built on top of @linear@ ('V2', 'Additive', 'Metric',
+-- 'Epsilon') and re-exports its core 2D vector and distance operations.
 module Slidenotes.Core.Geometry
-  ( Point (..)
+  ( -- * 2D Points & Re-Exported @linear@ Primitives
+    Point2 (.., Point)
+  , Point
+  , V2 (..)
+  , perp
+  , angle
+  , Additive (..)
+  , (*^)
+  , (^*)
+  , (^/)
+  , negated
+  , Metric (..)
+  , normalize
+  , Epsilon (..)
+
+    -- * Rectangles & TikZ-Style Anchor Routing
   , Rect (..)
   , rectCenter
   , AnchorSide (..)
@@ -40,19 +60,50 @@ import Data.Aeson qualified as Aeson
 import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Generics (Generic)
+import GHC.Records (HasField (..))
+import Linear.Epsilon (Epsilon (..))
+import Linear.Metric (Metric (..), normalize)
+import Linear.V2 (V2 (..), angle, perp)
+import Linear.Vector (Additive (..), negated, (*^), (^*), (^/))
 import Numeric (showFFloat)
 
--- | 2D point in logical slide-canvas coordinates (e.g. @1024x576@).
-data Point = Point
-  { x :: !Double
-  , y :: !Double
+-- | 2D vector / point backed by @linear@'s 'V2', with JSON object
+-- @{"x": ..., "y": ...}@ encoding and @OverloadedRecordDot@ @.x@/@.y@ fields.
+-- Inherits 'Additive', 'Metric' ('distance', 'norm', 'normalize', 'dot'),
+-- and 'Epsilon' directly from 'V2'.
+newtype Point2 a = Point2
+  { unPoint2 :: V2 a
   }
-  deriving stock (Show, Eq, Ord, Generic)
+  deriving stock (Show, Eq, Ord, Generic, Functor, Foldable, Traversable)
+  deriving newtype
+    ( Applicative
+    , Additive
+    , Metric
+    , Epsilon
+    , Num
+    , Fractional
+    , Floating
+    )
 
-instance ToJSON Point where
-  toJSON p = Aeson.object ["x" .= p.x, "y" .= p.y]
+-- | 2D point in logical slide-canvas coordinates (e.g. @1024x576@).
+type Point = Point2 Double
 
-instance FromJSON Point where
+-- | Bidirectional pattern synonym matching @Point x y@ / @Point{x, y}@ over 'V2'.
+pattern Point :: a -> a -> Point2 a
+pattern Point{x, y} = Point2 (V2 x y)
+
+{-# COMPLETE Point #-}
+
+instance HasField "x" (Point2 a) a where
+  getField (Point2 (V2 px _)) = px
+
+instance HasField "y" (Point2 a) a where
+  getField (Point2 (V2 _ py)) = py
+
+instance ToJSON a => ToJSON (Point2 a) where
+  toJSON (Point2 (V2 px py)) = Aeson.object ["x" .= px, "y" .= py]
+
+instance FromJSON a => FromJSON (Point2 a) where
   parseJSON = withObject "Point" $ \o ->
     Point <$> o .: "x" <*> o .: "y"
 
@@ -308,42 +359,32 @@ computeConnectorPath spec fromRect toRect =
 
 quadraticBendPath :: Point -> Point -> Double -> ConnectorPath
 quadraticBendPath p0 p1 bendDeg =
-  let dx = p1.x - p0.x
-      dy = p1.y - p0.y
-      len = hypot dx dy
-      mx = (p0.x + p1.x) / 2
-      my = (p0.y + p1.y) / 2
-      -- Normal vector perpendicular to p0 -> p1
-      (nx, ny) =
-        if len < 1e-6
-          then (0, -1)
-          else (-dy / len, dx / len)
+  let v = p1 ^-^ p0
+      len = norm v
+      mid0 = 0.5 *^ (p0 ^+^ p1)
+      -- Unit normal vector perpendicular to p0 -> p1
+      n =
+        if nearZero len
+          then Point 0 (-1)
+          else Point2 (perp (v.unPoint2 ^/ len))
       rad = bendDeg * pi / 180
       offset = len * 0.5 * tan (max (-1.2) (min 1.2 (rad * 0.5)))
-      ctrl = Point{x = mx + nx * offset, y = my + ny * offset}
+      ctrl = mid0 ^+^ offset *^ n
       -- Quadratic Bezier midpoint at t = 0.5: 0.25*p0 + 0.5*ctrl + 0.25*p1
-      mid =
-        Point
-          { x = 0.25 * p0.x + 0.5 * ctrl.x + 0.25 * p1.x
-          , y = 0.25 * p0.y + 0.5 * ctrl.y + 0.25 * p1.y
-          }
+      mid = 0.25 *^ p0 ^+^ 0.5 *^ ctrl ^+^ 0.25 *^ p1
       d = "M " <> fmtPt p0 <> " Q " <> fmtPt ctrl <> " " <> fmtPt p1
    in ConnectorPath{svgD = d, start = p0, end = p1, labelPos = mid}
 
 cubicAnglePath :: Point -> Point -> Double -> Double -> ConnectorPath
 cubicAnglePath p0 p1 outDeg inDeg =
-  let dist = max 24 (hypot (p1.x - p0.x) (p1.y - p0.y) * 0.35)
+  let d = max 24 (distance p0 p1 * 0.35)
       outRad = outDeg * pi / 180
       inRad = inDeg * pi / 180
       -- TikZ uses standard math angles (counter-clockwise from +x; SVG y is down)
-      c1 = Point{x = p0.x + dist * cos outRad, y = p0.y - dist * sin outRad}
-      c2 = Point{x = p1.x + dist * cos inRad, y = p1.y - dist * sin inRad}
-      mid =
-        Point
-          { x = 0.125 * p0.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * p1.x
-          , y = 0.125 * p0.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * p1.y
-          }
-      d =
+      c1 = p0 ^+^ Point (d * cos outRad) (-(d * sin outRad))
+      c2 = p1 ^+^ Point (d * cos inRad) (-(d * sin inRad))
+      mid = 0.125 *^ p0 ^+^ 0.375 *^ c1 ^+^ 0.375 *^ c2 ^+^ 0.125 *^ p1
+      svgStr =
         "M "
           <> fmtPt p0
           <> " C "
@@ -352,25 +393,17 @@ cubicAnglePath p0 p1 outDeg inDeg =
           <> fmtPt c2
           <> " "
           <> fmtPt p1
-   in ConnectorPath{svgD = d, start = p0, end = p1, labelPos = mid}
+   in ConnectorPath{svgD = svgStr, start = p0, end = p1, labelPos = mid}
 
 bracePath :: Point -> Point -> ConnectorPath
 bracePath p0 p1 =
-  let dx = p1.x - p0.x
-      dy = p1.y - p0.y
-      len = max 1 (hypot dx dy)
-      nx = -dy / len
-      ny = dx / len
+  let v = p1 ^-^ p0
+      len = max 1 (norm v)
+      n = Point2 (perp (v.unPoint2 ^/ len))
       amp = min 18 (max 8 (len * 0.08))
-      q1 =
-        Point{x = p0.x + dx * 0.25 + nx * amp, y = p0.y + dy * 0.25 + ny * amp}
-      tip =
-        Point
-          { x = p0.x + dx * 0.5 + nx * (amp * 1.9)
-          , y = p0.y + dy * 0.5 + ny * (amp * 1.9)
-          }
-      q3 =
-        Point{x = p0.x + dx * 0.75 + nx * amp, y = p0.y + dy * 0.75 + ny * amp}
+      q1 = p0 ^+^ 0.25 *^ v ^+^ amp *^ n
+      tip = p0 ^+^ 0.5 *^ v ^+^ (amp * 1.9) *^ n
+      q3 = p0 ^+^ 0.75 *^ v ^+^ amp *^ n
       d =
         "M "
           <> fmtPt p0
@@ -503,9 +536,6 @@ roundedRectPath b r =
         <> " "
         <> fmtNum y0
         <> " Z"
-
-hypot :: Double -> Double -> Double
-hypot a b = sqrt (a * a + b * b)
 
 fmtPt :: Point -> Text
 fmtPt p = fmtNum p.x <> " " <> fmtNum p.y

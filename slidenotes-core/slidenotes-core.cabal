@@ -66,6 +66,7 @@ library
   build-depends:
     aeson >=2.2 && <2.3,
     containers >=0.6 && <0.9,
+    linear >=1.22 && <1.24,
     text >=2.0 && <2.2,
 
 test-suite slidenotes-core-test

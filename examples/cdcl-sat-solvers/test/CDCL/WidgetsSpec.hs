@@ -5,7 +5,7 @@ import           Test.Tasty       (TestTree, testGroup)
 import           Test.Tasty.HUnit (assertBool, assertEqual, testCase, (@?=))
 
 import CDCL.Widgets
-import Slidenotes.Core.Geometry  (Point (..))
+import Slidenotes.Core.Geometry  (Point2 (..))
 import Slidenotes.FRP.StepCanvas (runWidgetFrames)
 import Slidenotes.FRP.Types      (WidgetEvent (..), WidgetFrame (..),
                                   defaultWidgetFrame, emptyWidgetProps)

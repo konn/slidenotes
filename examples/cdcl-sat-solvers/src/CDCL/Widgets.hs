@@ -1,4 +1,4 @@
-{-# LANGUAGE DeriveGeneric, DerivingStrategies #-}
+{-# LANGUAGE ApplicativeDo, DeriveGeneric, DerivingStrategies #-}
 
 -- | Custom interactive Dunai FRP widgets for the CDCL SAT Solver lecture deck.
 -- All vector figures (implication graphs, cuts, 1-UIP resolution graph, 4×4
@@ -29,6 +29,7 @@ module CDCL.Widgets
   )
 where
 
+import           Control.Monad              (unless, when)
 import           Data.Colour                (Colour)
 import           Data.Colour.SRGB           (sRGB24)
 import           Data.List                  (intersperse)
@@ -49,7 +50,8 @@ import qualified Lucid                      as L
 import           Lucid.Base                 (makeAttributes)
 import           Numeric                    (showFFloat)
 
-import Slidenotes.Core.Geometry  (Point (..))
+import Slidenotes.Core.Geometry  (Point, Point2 (..), angle, distance, nearZero,
+                                  normalize, (*^), (^+^), (^-^))
 import Slidenotes.FRP.Scene      (SlideDiagram, SvgFit (..), SvgOptions (..),
                                   canvasMoveTo, canvasPt, canvasSvgOptions,
                                   diagramAlignedText, diagramText,
@@ -189,119 +191,139 @@ presetCut2UIP =
 -- conflict cut of the multi-stage implication graph, returning its frontier,
 -- learned clause, UIP classification, and backjump level.
 judgeImplicationCut :: [Point] -> CutVerdict
-judgeImplicationCut [] = CutEmpty
-judgeImplicationCut [_] = CutTooShort
-judgeImplicationCut pts
-  | polyArcLength pts < 24 = CutTooShort
-  | otherwise =
-      let poly = buildPartitionPolygon pts
-          sideOf p = pointInPolygon poly p
-          side12 = maybe False (sideOf . (.pos)) (Map.lookup 12 multistageNodeMap)
-          sideNeg12 =
-            maybe False (sideOf . (.pos)) (Map.lookup (-12) multistageNodeMap)
-       in if side12 /= sideNeg12
-            then CutInvalid CutSplitsConflict
-            else
-              let conflictSet =
-                    Set.fromList
-                      [ n.lit
-                      | n <- multistageNodes
-                      , sideOf n.pos == side12
-                      ]
-                  reasonSet =
-                    Set.fromList
-                      [ n.lit
-                      | n <- multistageNodes
-                      , not (Set.member n.lit conflictSet)
-                      ]
-                  excludedDecisions =
-                    [ n.lit
-                    | n <- multistageNodes
-                    , n.isDecision
-                    , Set.member n.lit conflictSet
-                    ]
-                  backwardEdges =
-                    [ (u, v)
-                    | (u, v) <- multistageEdges
-                    , Set.member u conflictSet
-                    , Set.member v reasonSet
-                    ]
-                  crossing =
-                    [ (u, v)
-                    | (u, v) <- multistageEdges
-                    , Set.member u reasonSet
-                    , Set.member v conflictSet
-                    ]
-               in if not (null excludedDecisions)
-                    then CutInvalid (CutExcludesDecision excludedDecisions)
-                    else
-                      if not (null backwardEdges)
-                        then CutInvalid (CutHasBackwardEdge backwardEdges)
-                        else
-                          if null crossing
-                            then CutInvalid CutNoCrossing
-                            else
-                              let frontierSet = Set.fromList (map fst crossing)
-                                  frontier =
-                                    [ n.lit
-                                    | n <- multistageNodes
-                                    , Set.member n.lit frontierSet
-                                    ]
-                                  lvl4Frontier =
-                                    [ n.lit
-                                    | n <- multistageNodes
-                                    , Set.member n.lit frontierSet
-                                    , n.level == 4
-                                    ]
-                                  (isAssert, uipLit, bjLvl) = case lvl4Frontier of
-                                    [u] ->
-                                      let otherLvls =
-                                            [ n.level
-                                            | n <- multistageNodes
-                                            , Set.member n.lit frontierSet
-                                            , n.lit /= u
-                                            ]
-                                          targetLvl = foldl max 0 otherLvls
-                                       in (True, Just u, Just targetLvl)
-                                    _ -> (False, Nothing, Nothing)
-                                  learned = map negate frontier
-                               in CutValid
-                                    CutAnalysis
-                                      { reasonNodes =
-                                          [ n.lit
-                                          | n <- multistageNodes
-                                          , Set.member n.lit reasonSet
-                                          ]
-                                      , conflictNodes =
-                                          [ n.lit
-                                          | n <- multistageNodes
-                                          , Set.member n.lit conflictSet
-                                          ]
-                                      , frontierNodes = frontier
-                                      , crossingEdges = crossing
-                                      , learnedClause = learned
-                                      , isAsserting = isAssert
-                                      , isFirstUIP = isAssert && uipLit == Just 10
-                                      , uipLiteral = uipLit
-                                      , backjumpLevel = bjLvl
-                                      }
+judgeImplicationCut pts = either id CutValid $ do
+  validateStroke pts
+  (reasonSet, conflictSet) <- partitionVertices (buildPartitionPolygon pts)
+  crossing <- validatePartition reasonSet conflictSet
+  pure (analyzeValidCut reasonSet conflictSet crossing)
+
+validateStroke :: [Point] -> Either CutVerdict ()
+validateStroke [] = Left CutEmpty
+validateStroke [_] = Left CutTooShort
+validateStroke pts =
+  when (polyArcLength pts < 24) (Left CutTooShort)
+
+partitionVertices :: [Point] -> Either CutVerdict (Set Int, Set Int)
+partitionVertices poly = do
+  let sideOf = pointInPolygon poly
+      side12 = maybe False (sideOf . (.pos)) (Map.lookup 12 multistageNodeMap)
+      sideNeg12 =
+        maybe False (sideOf . (.pos)) (Map.lookup (-12) multistageNodeMap)
+  when (side12 /= sideNeg12) (Left (CutInvalid CutSplitsConflict))
+  let conflictSet =
+        Set.fromList
+          [ n.lit
+          | n <- multistageNodes
+          , sideOf n.pos == side12
+          ]
+      reasonSet =
+        Set.fromList
+          [ n.lit
+          | n <- multistageNodes
+          , not (Set.member n.lit conflictSet)
+          ]
+  pure (reasonSet, conflictSet)
+
+-- | Independent partition validity checks composed via @ApplicativeDo@.
+validatePartition :: Set Int -> Set Int -> Either CutVerdict [(Int, Int)]
+validatePartition reasonSet conflictSet = do
+  validateNoExcludedDecisions conflictSet
+  validateNoBackwardEdges reasonSet conflictSet
+  validateCrossingEdges reasonSet conflictSet
+
+validateNoExcludedDecisions :: Set Int -> Either CutVerdict ()
+validateNoExcludedDecisions conflictSet =
+  let excluded =
+        [ n.lit
+        | n <- multistageNodes
+        , n.isDecision
+        , Set.member n.lit conflictSet
+        ]
+   in unless (null excluded) (Left (CutInvalid (CutExcludesDecision excluded)))
+
+validateNoBackwardEdges :: Set Int -> Set Int -> Either CutVerdict ()
+validateNoBackwardEdges reasonSet conflictSet =
+  let backward =
+        [ (u, v)
+        | (u, v) <- multistageEdges
+        , Set.member u conflictSet
+        , Set.member v reasonSet
+        ]
+   in unless (null backward) (Left (CutInvalid (CutHasBackwardEdge backward)))
+
+validateCrossingEdges :: Set Int -> Set Int -> Either CutVerdict [(Int, Int)]
+validateCrossingEdges reasonSet conflictSet =
+  let crossing =
+        [ (u, v)
+        | (u, v) <- multistageEdges
+        , Set.member u reasonSet
+        , Set.member v conflictSet
+        ]
+   in if null crossing
+        then Left (CutInvalid CutNoCrossing)
+        else Right crossing
+
+analyzeValidCut :: Set Int -> Set Int -> [(Int, Int)] -> CutAnalysis
+analyzeValidCut reasonSet conflictSet crossing =
+  let frontierSet = Set.fromList (map fst crossing)
+      frontier =
+        [ n.lit
+        | n <- multistageNodes
+        , Set.member n.lit frontierSet
+        ]
+      lvl4Frontier =
+        [ n.lit
+        | n <- multistageNodes
+        , Set.member n.lit frontierSet
+        , n.level == 4
+        ]
+      (isAssert, uipLit, bjLvl) = case lvl4Frontier of
+        [u] ->
+          let otherLvls =
+                [ n.level
+                | n <- multistageNodes
+                , Set.member n.lit frontierSet
+                , n.lit /= u
+                ]
+              targetLvl = foldl max 0 otherLvls
+           in (True, Just u, Just targetLvl)
+        _ -> (False, Nothing, Nothing)
+   in CutAnalysis
+        { reasonNodes =
+            [ n.lit
+            | n <- multistageNodes
+            , Set.member n.lit reasonSet
+            ]
+        , conflictNodes =
+            [ n.lit
+            | n <- multistageNodes
+            , Set.member n.lit conflictSet
+            ]
+        , frontierNodes = frontier
+        , crossingEdges = crossing
+        , learnedClause = map negate frontier
+        , isAsserting = isAssert
+        , isFirstUIP = isAssert && uipLit == Just 10
+        , uipLiteral = uipLit
+        , backjumpLevel = bjLvl
+        }
 
 buildPartitionPolygon :: [Point] -> [Point]
 buildPartitionPolygon pts =
   case (pts, reverse pts) of
     (p0 : _, pN : _) ->
       let arcLen = polyArcLength pts
-       in if dist p0 pN < 44 && arcLen > 140
+       in if distance p0 pN < 44 && arcLen > 140
             then pts
             else
               let center = Point 320 155
                   bigR = 2400
                   pAfterStart = firstFarPoint p0 18 pts pN
                   pBeforeEnd = firstFarPoint pN 18 (reverse pts) p0
-                  dirStart = normalizeVec (subPt p0 pAfterStart) (Point 0 (-1))
-                  dirEnd = normalizeVec (subPt pN pBeforeEnd) (Point 0 1)
-                  farStart = addPt p0 (scalePt bigR dirStart)
-                  farEnd = addPt pN (scalePt bigR dirEnd)
+                  dirStart = unitOr (p0 ^-^ pAfterStart) (Point 0 (-1))
+                  dirEnd = unitOr (pN ^-^ pBeforeEnd) (Point 0 1)
+                  farStart = p0 ^+^ bigR *^ dirStart
+                  farEnd = pN ^+^ bigR *^ dirEnd
                   aEnd = atan2 (farEnd.y - center.y) (farEnd.x - center.x)
                   aStart = atan2 (farStart.y - center.y) (farStart.x - center.x)
                   delta = normalizePositiveAngle (aStart - aEnd)
@@ -309,15 +331,20 @@ buildPartitionPolygon pts =
                   arcPts =
                     [ let t = fromIntegral i / fromIntegral steps
                           ang = aEnd + t * delta
-                       in Point (center.x + bigR * cos ang) (center.y + bigR * sin ang)
+                       in center ^+^ bigR *^ Point2 (angle ang)
                     | i <- [1 .. steps - 1]
                     ]
                in [farStart] <> pts <> [farEnd] <> arcPts
     _ -> pts
 
+unitOr :: Point -> Point -> Point
+unitOr v fallback
+  | nearZero v = fallback
+  | otherwise = normalize v
+
 firstFarPoint :: Point -> Double -> [Point] -> Point -> Point
 firstFarPoint origin minDist xs fallback =
-  case dropWhile (\p -> dist origin p < minDist) xs of
+  case dropWhile (\p -> distance origin p < minDist) xs of
     (p : _) -> p
     []      -> fallback
 
@@ -328,27 +355,7 @@ normalizePositiveAngle a
   | otherwise = a
 
 polyArcLength :: [Point] -> Double
-polyArcLength [] = 0
-polyArcLength [_] = 0
-polyArcLength (p0 : rest) =
-  snd (foldl (\(prev, acc) cur -> (cur, acc + dist prev cur)) (p0, 0) rest)
-
-dist :: Point -> Point -> Double
-dist a b = sqrt ((a.x - b.x) ** 2 + (a.y - b.y) ** 2)
-
-addPt :: Point -> Point -> Point
-addPt a b = Point (a.x + b.x) (a.y + b.y)
-
-subPt :: Point -> Point -> Point
-subPt a b = Point (a.x - b.x) (a.y - b.y)
-
-scalePt :: Double -> Point -> Point
-scalePt s p = Point (s * p.x) (s * p.y)
-
-normalizeVec :: Point -> Point -> Point
-normalizeVec v fallback =
-  let len = sqrt (v.x * v.x + v.y * v.y)
-   in if len < 1e-6 then fallback else Point (v.x / len) (v.y / len)
+polyArcLength pts = sum (zipWith distance pts (drop 1 pts))
 
 pointInPolygon :: [Point] -> Point -> Bool
 pointInPolygon [] _ = False
@@ -405,8 +412,8 @@ applyCutEvent st = \case
   WEPointerMove p
     | st.drawing ->
         let nextStroke = case reverse st.stroke of
-              (lastP : _) | dist lastP p < 4 -> st.stroke
-              _                              -> st.stroke <> [p]
+              (lastP : _) | distance lastP p < 4 -> st.stroke
+              _                                  -> st.stroke <> [p]
          in st{stroke = nextStroke}
     | otherwise -> st
   WEPointerUp ->

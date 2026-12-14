@@ -33,7 +33,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Generics (Generic)
 
-import Slidenotes.Core.Geometry (Point (..), Rect)
+import Slidenotes.Core.Geometry (Point, Point2 (..), Rect)
 import Slidenotes.Core.Types (StepDirection (..))
 
 -- | Semantic color palette synced from CSS custom properties (@--sn-*@) so

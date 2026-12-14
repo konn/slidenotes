@@ -92,7 +92,7 @@ import Lucid (Html)
 import Lucid qualified
 import Numeric (showFFloat)
 
-import Slidenotes.Core.Geometry (Point (..))
+import Slidenotes.Core.Geometry (Point)
 
 --------------------------------------------------------------------------------
 -- Safe Responsive SVG Output Helpers & diagrams-svg Bridge

@@ -63,4 +63,11 @@ test_geometry =
         let rg = computeRingGeometry RingEllipse 6 Rect{x = 100, y = 200, w = 80, h = 40}
         rg.bounds @?= Rect{x = 94, y = 194, w = 92, h = 52}
         assertBool "ellipse uses SVG arc" (" A " `T.isInfixOf` rg.svgD)
+    , testCase "Point re-exports linear Metric and Additive operations" $ do
+        let a = Point 3 4
+            b = Point 0 0
+        distance a b @?= 5
+        norm a @?= 5
+        (a ^+^ Point 1 2) @?= Point 4 6
+        (2 *^ a) @?= Point 6 8
     ]
