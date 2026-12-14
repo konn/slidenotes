@@ -6,6 +6,9 @@ const gestureHandlers = new Map();
 const resizeHandlers = new Map();
 const syncHandlers = new Set();
 const widgetEventHandlers = new Set();
+const hotReloadHandlers = new Set();
+let syncEverOpened = false;
+let syncReconnectTimer = null;
 let widgetEventsBound = false;
 let activeWidgetDrag = null;
 let activeWidgetRafId = null;
@@ -52,10 +55,39 @@ function ensureSyncTransport() {
     const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
     try {
       syncSocket = new WebSocket(`${wsProto}//${location.host}/ws`);
+      syncSocket.onopen = () => {
+        syncEverOpened = true;
+      };
       syncSocket.onmessage = (ev) => {
         const msg = typeof ev.data === "string" ? ev.data : "";
-        if (msg) {
+        if (!msg) return;
+        if (syncHandlers.size > 0) {
           for (const cb of syncHandlers) cb(msg);
+        } else {
+          // Handle dev overlay / reload messages even before Wasm/GHCi finishes booting
+          try {
+            const parsed = JSON.parse(msg);
+            if (parsed.type === "dev_error" && window.__snBridge) {
+              window.__snBridge.showDevErrorOverlay(parsed.message || "");
+            } else if (parsed.type === "dev_clear_error" && window.__snBridge) {
+              window.__snBridge.clearDevErrorOverlay();
+            } else if (parsed.type === "hot_css" && window.__snBridge) {
+              window.__snBridge.hotReloadCss(parsed.revision || String(Date.now()));
+            } else if (parsed.type === "reload_deck") {
+              window.location.reload();
+            }
+          } catch (_e) {
+            // ignore non-JSON
+          }
+        }
+      };
+      syncSocket.onclose = () => {
+        syncSocket = null;
+        if (syncEverOpened && !syncReconnectTimer) {
+          syncReconnectTimer = setTimeout(() => {
+            syncReconnectTimer = null;
+            ensureSyncTransport();
+          }, 1200);
         }
       };
       syncSocket.onerror = () => {
@@ -1210,6 +1242,141 @@ export function installSnBridge() {
 
     reloadWindow() {
       window.location.reload();
+    },
+
+    ensureDevSync() {
+      ensureSyncTransport();
+    },
+
+    addHotReloadListener(cb) {
+      hotReloadHandlers.add(cb);
+    },
+
+    removeHotReloadListener(cb) {
+      hotReloadHandlers.delete(cb);
+    },
+
+    triggerHotWidgets() {
+      for (const cb of hotReloadHandlers) {
+        cb("widgets");
+      }
+    },
+
+    hotReloadCss(rev) {
+      const token = encodeURIComponent(String(rev || Date.now()));
+      for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+        const rawHref = link.getAttribute("href") || "";
+        if (
+          rawHref.startsWith("http://") ||
+          rawHref.startsWith("https://") ||
+          rawHref.startsWith("//")
+        ) {
+          continue;
+        }
+        const base = rawHref.split("?")[0];
+        if (base) {
+          link.setAttribute("href", `${base}?t=${token}`);
+        }
+      }
+    },
+
+    async hotReloadDeckHtml(rev) {
+      try {
+        const token = encodeURIComponent(String(rev || Date.now()));
+        const resp = await fetch(`/?t=${token}`, { cache: "no-store" });
+        if (!resp.ok) return;
+        const htmlText = await resp.text();
+        const doc = new DOMParser().parseFromString(htmlText, "text/html");
+
+        if (doc.title) document.title = doc.title;
+
+        for (const styleId of ["sn-theme-vars", "sn-highlight-css", "sn-print-css"]) {
+          const nextStyle = doc.getElementById(styleId);
+          const curStyle = document.getElementById(styleId);
+          if (nextStyle && curStyle) {
+            curStyle.textContent = nextStyle.textContent;
+          }
+        }
+
+        const nextManifest = doc.getElementById("sn-manifest");
+        const curManifest = document.getElementById("sn-manifest");
+        if (nextManifest && curManifest) {
+          curManifest.textContent = nextManifest.textContent;
+        }
+
+        const tplSelector =
+          'template.sn-slide-template, template.sn-notes-template, template[id^="sn-frag-"]';
+        for (const oldTpl of Array.from(document.querySelectorAll(tplSelector))) {
+          oldTpl.remove();
+        }
+        const anchor = document.getElementById("sn-manifest");
+        for (const newTpl of Array.from(doc.querySelectorAll(tplSelector))) {
+          const imported = document.importNode(newTpl, true);
+          if (anchor && anchor.parentNode) {
+            anchor.parentNode.insertBefore(imported, anchor);
+          } else {
+            document.body.appendChild(imported);
+          }
+        }
+
+        this.hotReloadCss(rev);
+        this.clearDevErrorOverlay();
+        for (const cb of hotReloadHandlers) {
+          cb("manifest");
+        }
+      } catch (err) {
+        console.error("[slidenotes] hotReloadDeckHtml failed:", err);
+      }
+    },
+
+    showDevErrorOverlay(errMsg) {
+      let el = document.getElementById("sn-dev-error-overlay");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "sn-dev-error-overlay";
+        el.className = "sn-dev-error-overlay";
+        document.body.appendChild(el);
+      }
+      el.innerHTML = "";
+      const card = document.createElement("div");
+      card.className = "sn-dev-error-card";
+      const header = document.createElement("div");
+      header.className = "sn-dev-error-header";
+      const title = document.createElement("strong");
+      title.textContent = "slidenotes dev — Build / Compile Error";
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "sn-dev-error-close";
+      closeBtn.textContent = "×";
+      closeBtn.onclick = () => this.clearDevErrorOverlay();
+      header.appendChild(title);
+      header.appendChild(closeBtn);
+      const pre = document.createElement("pre");
+      pre.className = "sn-dev-error-body";
+      pre.textContent = String(errMsg || "Unknown build error");
+      card.appendChild(header);
+      card.appendChild(pre);
+      el.appendChild(card);
+    },
+
+    clearDevErrorOverlay() {
+      const el = document.getElementById("sn-dev-error-overlay");
+      if (el) el.remove();
+    },
+
+    setDevStatusBadge(msg) {
+      let el = document.getElementById("sn-dev-status-badge");
+      if (!msg) {
+        if (el) el.remove();
+        return;
+      }
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "sn-dev-status-badge";
+        el.className = "sn-dev-status-badge";
+        document.body.appendChild(el);
+      }
+      el.textContent = String(msg);
     },
   };
 }

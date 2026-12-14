@@ -79,6 +79,15 @@ test_protocol =
     [ testProperty "SyncMessage: JSON decode . encode == Right" $ do
         msg <- gen genSyncMessage
         assert (P.eq .$ ("expected", Right msg) .$ ("actual", eitherDecode (encode msg)))
+    , testCase "dev-mode SyncMessage variants round-trip through JSON" $ do
+        let msgs =
+              [ MsgHotCss "42"
+              , MsgHotDeck "43"
+              , MsgDevError "Line 10: syntax error"
+              , MsgDevClearError
+              , MsgReloadDeck "44"
+              ]
+        mapM_ (\m -> assertBool (show m) (eitherDecode (encode m) == Right m)) msgs
     , testCase "mkNormalizedPoint rejects out-of-range coordinates" $ do
         assertBool "x < 0 rejected" (isLeft (mkNormalizedPoint (-0.01) 0.5))
         assertBool "y > 1 rejected" (isLeft (mkNormalizedPoint 0.5 1.01))

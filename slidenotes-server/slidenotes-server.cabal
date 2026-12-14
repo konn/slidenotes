@@ -58,8 +58,10 @@ library
   exposed-modules:
     Slidenotes.Server
     Slidenotes.Server.App
+    Slidenotes.Server.Ghci
     Slidenotes.Server.Hub
     Slidenotes.Server.PDF
+    Slidenotes.Server.Watcher
 
   -- cabal-gild: discover src --include=src/**/Internal.hs
   other-modules:
@@ -76,6 +78,7 @@ library
     slidenotes-core >=0.1 && <0.2,
     stm >=2.5 && <2.6,
     text >=2.0 && <2.2,
+    time >=1.11 && <1.16,
     wai >=3.2 && <3.3,
     wai-websockets >=3.0 && <3.1,
     warp >=3.3 && <3.5,
@@ -96,6 +99,7 @@ test-suite slidenotes-server-test
   other-modules:
     Slidenotes.Server.HubSpec
     Slidenotes.Server.PDFSpec
+    Slidenotes.Server.WatcherSpec
 
   build-depends:
     aeson,
@@ -107,5 +111,6 @@ test-suite slidenotes-server-test
     tasty,
     tasty-hunit,
     text,
+    time,
 
   build-tool-depends: tasty-discover:tasty-discover

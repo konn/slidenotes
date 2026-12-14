@@ -10,20 +10,14 @@ module Slidenotes.CLI
   )
 where
 
-import Control.Monad (when)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Text.IO qualified as TIO
 import Options.Applicative
-import System.Directory
-  ( copyFile
-  , createDirectoryIfMissing
-  , doesFileExist
-  )
 import System.Exit (exitFailure)
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 
+import Slidenotes.CLI.Dev (DevOptions (..), buildDeckToDir, runDevServer)
 import Slidenotes.CLI.Scaffold
   ( InitOptions (..)
   , scaffoldDeck
@@ -50,7 +44,8 @@ data Command
   | CmdCheck !FilePath
   | CmdInit !InitOptions
   | CmdAddWidgets !FilePath
-  | CmdServe !FilePath !FilePath !Text !Int
+  | CmdServe !FilePath !FilePath !Text !Int !Bool !Bool !(Maybe Int)
+  | CmdDev !DevOptions
   | CmdExportPdf !FilePath !FilePath !Bool
   deriving (Show, Eq)
 
@@ -143,6 +138,64 @@ commandParser =
               )
           )
         <> command
+          "dev"
+          ( info
+              ( CmdDev
+                  <$> ( DevOptions
+                          <$> argument
+                            str
+                            ( metavar "SLIDES.md"
+                                <> help "Input Pandoc Markdown slide deck"
+                            )
+                          <*> strOption
+                            ( long "out-dir"
+                                <> short 'o'
+                                <> metavar "DIR"
+                                <> value "dist"
+                                <> showDefault
+                                <> help "Directory to build and serve from"
+                            )
+                          <*> ( T.pack
+                                  <$> strOption
+                                    ( long "bind"
+                                        <> metavar "HOST"
+                                        <> value "127.0.0.1"
+                                        <> showDefault
+                                        <> help "Bind host for dev server"
+                                    )
+                              )
+                          <*> option
+                            auto
+                            ( long "port"
+                                <> short 'p'
+                                <> metavar "PORT"
+                                <> value 3030
+                                <> showDefault
+                                <> help "HTTP/WebSocket port"
+                            )
+                          <*> flag
+                            True
+                            False
+                            ( long "no-ghci"
+                                <> help
+                                  "Disable GHCi browser mode (GHCI_BROWSER=1) and use fast -O0 Wasm rebuilds instead"
+                            )
+                          <*> optional
+                            ( option
+                                auto
+                                ( long "ghci-port"
+                                    <> metavar "PORT"
+                                    <> help
+                                      "Port for GHCi Wasm dyld.mjs browser server (default: PORT + 1)"
+                                )
+                            )
+                      )
+              )
+              ( progDesc
+                  "Live development mode with file watching, instant CSS/HTML HMR, and default GHCi Wasm widget hot-reload"
+              )
+          )
+        <> command
           "serve"
           ( info
               ( CmdServe
@@ -177,6 +230,28 @@ commandParser =
                         <> value 3030
                         <> showDefault
                         <> help "HTTP/WebSocket port"
+                    )
+                  <*> switch
+                    ( long "watch"
+                        <> short 'w'
+                        <> help
+                          "Watch deck files and live-reload changes in the browser"
+                    )
+                  <*> flag
+                    True
+                    False
+                    ( long "no-ghci"
+                        <> help
+                          "With --watch: disable GHCi browser mode and use fast -O0 Wasm rebuilds"
+                    )
+                  <*> optional
+                    ( option
+                        auto
+                        ( long "ghci-port"
+                            <> metavar "PORT"
+                            <> help
+                              "With --watch: port for GHCi Wasm dyld.mjs server (default: PORT + 1)"
+                        )
                     )
               )
               ( progDesc
@@ -235,7 +310,7 @@ formatDiagnostic d =
 executeCommand :: Command -> IO ()
 executeCommand = \case
   CmdBuild mdPath outDir -> do
-    cr <- buildDeckToDir mdPath outDir
+    cr <- buildDeckToDir formatDiagnostic mdPath outDir
     putStrLn $
       "Built "
         <> show (length cr.manifest.slides)
@@ -267,18 +342,34 @@ executeCommand = \case
           <> show (length created)
           <> " files created)"
       )
-  CmdServe mdPath outDir bindHost port -> do
-    cr <- buildDeckToDir mdPath outDir
-    runSlideServer
-      ServerConfig
-        { distDir = outDir
-        , bindHost
-        , port
-        , annotationsFile = cr.manifest.config.presenter.annotationsFile
-        }
+  CmdDev opts ->
+    runDevServer formatDiagnostic opts
+  CmdServe mdPath outDir bindHost port watchMode useGhci ghciPort ->
+    if watchMode
+      then
+        runDevServer
+          formatDiagnostic
+          DevOptions
+            { mdPath
+            , outDir
+            , bindHost
+            , port
+            , useGhci
+            , ghciPort
+            }
+      else do
+        cr <- buildDeckToDir formatDiagnostic mdPath outDir
+        runSlideServer
+          ServerConfig
+            { distDir = outDir
+            , bindHost
+            , port
+            , annotationsFile = cr.manifest.config.presenter.annotationsFile
+            , devGhciUrl = Nothing
+            }
   CmdExportPdf mdPath pdfPath withClicks -> do
     let tmpDist = "_build" </> "pdf-dist"
-    _ <- buildDeckToDir mdPath tmpDist
+    _ <- buildDeckToDir formatDiagnostic mdPath tmpDist
     let opts = (defaultPdfExportOptions tmpDist pdfPath){withClicks}
     res <- exportDeckPdf opts
     case res of
@@ -287,76 +378,9 @@ executeCommand = \case
         exitFailure
       Right out -> putStrLn ("Exported PDF -> " <> out)
 
-buildDeckToDir :: FilePath -> FilePath -> IO CompileResult
-buildDeckToDir mdPath outDir = do
-  cr <- runCompile mdPath
-  createDirectoryIfMissing True outDir
-  TIO.writeFile (outDir </> "index.html") cr.html
-  bundleDeckAssets (takeDirectory mdPath) cr.manifest.config.theme outDir
-  pure cr
-
 -- | Parse command-line arguments and execute the requested command.
 runCLI :: IO ()
 runCLI = execParser parserInfo >>= executeCommand
-
-bundleDeckAssets :: FilePath -> Text -> FilePath -> IO ()
-bundleDeckAssets deckDir themeName outDir = do
-  copyFirstExists
-    [ "themes" </> "base.css"
-    , deckDir </> ".." </> ".." </> "themes" </> "base.css"
-    ]
-    (outDir </> "base.css")
-  let themeFile = T.unpack themeName
-      themeCandidates =
-        [ deckDir </> themeFile
-        , "themes" </> (themeFile <> ".css")
-        , deckDir </> ".." </> ".." </> "themes" </> (themeFile <> ".css")
-        , "themes" </> "default.css"
-        , deckDir </> ".." </> ".." </> "themes" </> "default.css"
-        ]
-  copyFirstExists themeCandidates (outDir </> "theme.css")
-  let customCss = deckDir </> "custom.css"
-  hasCustom <- doesFileExist customCss
-  when hasCustom $ do
-    extra <- TIO.readFile customCss
-    hasThemeOut <- doesFileExist (outDir </> "theme.css")
-    baseCss <-
-      if hasThemeOut
-        then TIO.readFile (outDir </> "theme.css")
-        else pure ""
-    TIO.writeFile (outDir </> "theme.css") (baseCss <> "\n" <> extra)
-  let rtOut = outDir </> "runtime"
-  createDirectoryIfMissing True rtOut
-  copyFirstExists
-    [ "assets" </> "runtime" </> "boot.mjs"
-    , deckDir </> ".." </> ".." </> "assets" </> "runtime" </> "boot.mjs"
-    ]
-    (rtOut </> "boot.mjs")
-  copyFirstExists
-    [ "assets" </> "runtime" </> "dom-bridge.mjs"
-    , deckDir </> ".." </> ".." </> "assets" </> "runtime" </> "dom-bridge.mjs"
-    ]
-    (rtOut </> "dom-bridge.mjs")
-  copyFirstExists
-    [ deckDir </> "_build" </> "wasm" </> "slidenotes-runtime.wasm"
-    , "_build" </> "wasm" </> "slidenotes-runtime.wasm"
-    , deckDir </> ".." </> ".." </> "_build" </> "wasm" </> "slidenotes-runtime.wasm"
-    ]
-    (rtOut </> "slidenotes-runtime.wasm")
-  copyFirstExists
-    [ deckDir </> "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
-    , "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
-    , deckDir </> ".." </> ".." </> "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
-    ]
-    (rtOut </> "ghc_wasm_jsffi.js")
-
-copyFirstExists :: [FilePath] -> FilePath -> IO ()
-copyFirstExists [] _ = pure ()
-copyFirstExists (src : rest) dst = do
-  exists <- doesFileExist src
-  if exists
-    then copyFile src dst
-    else copyFirstExists rest dst
 
 runCompile :: FilePath -> IO CompileResult
 runCompile mdPath = do

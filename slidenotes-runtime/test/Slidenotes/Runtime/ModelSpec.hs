@@ -175,4 +175,13 @@ test_runtime_model =
           @?= Just ActToggleOverview
         (decodeGestureEvent "doubletap" "0.9" >>= resolveGesture customCfg)
           @?= Just ActToggleOverview
+    , testCase "reloadManifest preserves slide/click and clamps if deck shrinks" $ do
+        let m1 = mkManifest [3, 4, 2]
+            st0 = jumpTo (SlideIndex 2) (ClickIndex 2) (initialRuntimeState m1 ModeNormal)
+            m2 = mkManifest [1, 1]
+            stHot = reloadManifest m2 st0
+        stHot.slide @?= SlideIndex 1
+        stHot.click @?= ClickIndex 1
+        stHot.slideCount @?= 2
+        stHot.direction @?= StepJump
     ]

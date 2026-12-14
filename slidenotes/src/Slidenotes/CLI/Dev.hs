@@ -1,0 +1,470 @@
+-- | Live development server orchestrator for @slidenotes dev@ and
+-- @slidenotes serve --watch@: combines recursive deck file watching, instant
+-- CSS\/HTML HMR, non-destructive browser error overlays, default
+-- @GHCI_BROWSER=1@ live Haskell widget hot-swapping, and @--no-ghci@ fast
+-- @-O0@ static Wasm dev rebuilds.
+module Slidenotes.CLI.Dev
+  ( DevOptions (..)
+  , buildDeckToDir
+  , tryBuildDeckToDir
+  , bundleDeckAssets
+  , bundleCssAssets
+  , runDevServer
+  )
+where
+
+import Control.Concurrent (forkIO, killThread)
+import Control.Exception (SomeException, catch, finally)
+import Control.Monad (when)
+import Data.IORef
+  ( IORef
+  , atomicModifyIORef'
+  , newIORef
+  , readIORef
+  , writeIORef
+  )
+import Data.List (dropWhileEnd)
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.IO qualified as TIO
+import System.Directory
+  ( copyFile
+  , createDirectoryIfMissing
+  , doesDirectoryExist
+  , doesFileExist
+  )
+import System.Exit (ExitCode (..), exitFailure)
+import System.FilePath (takeDirectory, (</>))
+import System.IO (hPutStrLn, stderr)
+import System.Process
+  ( CreateProcess (..)
+  , proc
+  , readCreateProcessWithExitCode
+  )
+
+import Slidenotes.Compiler
+  ( CompileDiagnostic (..)
+  , CompileResult (..)
+  , DiagSeverity (..)
+  , compileDeckFile
+  )
+import Slidenotes.Core.Manifest (DeckManifest (..))
+import Slidenotes.Core.Types (DeckConfig (..), PresenterConfig (..))
+import Slidenotes.Server.App
+  ( ServerConfig (..)
+  , notifyDeckReload
+  , notifyDevClearError
+  , notifyDevError
+  , notifyHotCss
+  , notifyHotDeck
+  , runSlideServerWithHub
+  )
+import Slidenotes.Server.Ghci
+  ( GhciCallbacks (..)
+  , GhciConfig (..)
+  , GhciSession
+  , HaskellDeckProject (..)
+  , detectHaskellDeckProject
+  , getGhciMainUrl
+  , reloadGhciSession
+  , restartGhciSession
+  , startGhciSession
+  , stopGhciSession
+  )
+import Slidenotes.Server.Hub (SyncHub, newSyncHub)
+import Slidenotes.Server.Watcher
+  ( WatchChange (..)
+  , classifyFileName
+  , watchDirectories
+  )
+
+-- | Configuration for @slidenotes dev@ / @slidenotes serve --watch@.
+data DevOptions = DevOptions
+  { mdPath :: !FilePath
+  , outDir :: !FilePath
+  , bindHost :: !Text
+  , port :: !Int
+  , useGhci :: !Bool
+  , ghciPort :: !(Maybe Int)
+  }
+  deriving (Show, Eq)
+
+-- | Compile a deck to @outDir@, exiting with failure on errors (used by
+-- @slidenotes build@, @slidenotes serve@, and @slidenotes export-pdf@).
+buildDeckToDir
+  :: (CompileDiagnostic -> Text)
+  -> FilePath
+  -> FilePath
+  -> IO CompileResult
+buildDeckToDir fmtDiag mdPath outDir = do
+  res <- tryBuildDeckToDir fmtDiag mdPath outDir
+  case res of
+    Left err -> do
+      hPutStrLn stderr ("Compile error: " <> T.unpack err)
+      exitFailure
+    Right cr -> pure cr
+
+-- | Compile a deck to @outDir@ without terminating the process on compile
+-- errors (used by @slidenotes dev@ so errors surface in the browser overlay).
+tryBuildDeckToDir
+  :: (CompileDiagnostic -> Text)
+  -> FilePath
+  -> FilePath
+  -> IO (Either Text CompileResult)
+tryBuildDeckToDir fmtDiag mdPath outDir = do
+  res <- compileDeckFile mdPath []
+  case res of
+    Left err -> pure (Left err)
+    Right cr -> do
+      let diagLines = map fmtDiag cr.diagnostics
+      mapM_ (hPutStrLn stderr . T.unpack) diagLines
+      if any (\d -> d.severity == DiagError) cr.diagnostics
+        then pure (Left (T.unlines diagLines))
+        else do
+          createDirectoryIfMissing True outDir
+          TIO.writeFile (outDir </> "index.html") cr.html
+          bundleDeckAssets
+            (takeDirectory mdPath)
+            cr.manifest.config.theme
+            outDir
+          pure (Right cr)
+
+-- | Copy base + theme + custom CSS into @outDir@ (fast path for CSS-only HMR).
+bundleCssAssets :: FilePath -> Text -> FilePath -> IO ()
+bundleCssAssets deckDir themeName outDir = do
+  createDirectoryIfMissing True outDir
+  copyFirstExists
+    [ "themes" </> "base.css"
+    , deckDir </> ".." </> ".." </> "themes" </> "base.css"
+    ]
+    (outDir </> "base.css")
+  let themeFile = T.unpack themeName
+      themeCandidates =
+        [ deckDir </> themeFile
+        , "themes" </> (themeFile <> ".css")
+        , deckDir </> ".." </> ".." </> "themes" </> (themeFile <> ".css")
+        , "themes" </> "default.css"
+        , deckDir </> ".." </> ".." </> "themes" </> "default.css"
+        ]
+  copyFirstExists themeCandidates (outDir </> "theme.css")
+  let customCss = deckDir </> "custom.css"
+  hasCustom <- doesFileExist customCss
+  when hasCustom $ do
+    extra <- TIO.readFile customCss
+    hasThemeOut <- doesFileExist (outDir </> "theme.css")
+    baseCss <-
+      if hasThemeOut
+        then TIO.readFile (outDir </> "theme.css")
+        else pure ""
+    TIO.writeFile (outDir </> "theme.css") (baseCss <> "\n" <> extra)
+
+-- | Bundle CSS and Wasm runtime assets alongside the compiled @index.html@.
+bundleDeckAssets :: FilePath -> Text -> FilePath -> IO ()
+bundleDeckAssets deckDir themeName outDir = do
+  bundleCssAssets deckDir themeName outDir
+  let rtOut = outDir </> "runtime"
+  createDirectoryIfMissing True rtOut
+  copyFirstExists
+    [ "assets" </> "runtime" </> "boot.mjs"
+    , deckDir </> ".." </> ".." </> "assets" </> "runtime" </> "boot.mjs"
+    ]
+    (rtOut </> "boot.mjs")
+  copyFirstExists
+    [ "assets" </> "runtime" </> "dom-bridge.mjs"
+    , deckDir </> ".." </> ".." </> "assets" </> "runtime" </> "dom-bridge.mjs"
+    ]
+    (rtOut </> "dom-bridge.mjs")
+  copyFirstExists
+    [ deckDir </> "_build" </> "wasm" </> "slidenotes-runtime.wasm"
+    , "_build" </> "wasm" </> "slidenotes-runtime.wasm"
+    , deckDir </> ".." </> ".." </> "_build" </> "wasm" </> "slidenotes-runtime.wasm"
+    ]
+    (rtOut </> "slidenotes-runtime.wasm")
+  copyFirstExists
+    [ deckDir </> "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
+    , "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
+    , deckDir </> ".." </> ".." </> "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
+    ]
+    (rtOut </> "ghc_wasm_jsffi.js")
+
+-- | Run the live development server with real-time file watching, instant
+-- CSS\/HTML HMR, error overlays, and GHCi Wasm (default) or fast @-O0@ Wasm
+-- hot-reloading for Haskell widget decks.
+runDevServer :: (CompileDiagnostic -> Text) -> DevOptions -> IO ()
+runDevServer fmtDiag opts = do
+  let deckDir = takeDirectory opts.mdPath
+  initialRes <- tryBuildDeckToDir fmtDiag opts.mdPath opts.outDir
+  let (initialTheme, initialAnn, initialErr) = case initialRes of
+        Right cr ->
+          ( cr.manifest.config.theme
+          , cr.manifest.config.presenter.annotationsFile
+          , Nothing
+          )
+        Left err -> ("default", Nothing, Just err)
+  themeRef <- newIORef initialTheme
+  revRef <- newIORef (1 :: Int)
+  hub <- newSyncHub initialAnn
+  case initialErr of
+    Just err -> do
+      hPutStrLn stderr ("[dev] Initial compile error:\n" <> T.unpack err)
+      notifyDevError hub err
+    Nothing ->
+      putStrLn
+        ( "[dev] Initial build ready -> "
+            <> (opts.outDir </> "index.html")
+        )
+
+  mProject <- detectHaskellDeckProject deckDir
+  mGhciSession <-
+    case (mProject, opts.useGhci) of
+      (Just proj, True) -> do
+        let gPort = fromMaybe (opts.port + 1) opts.ghciPort
+            gHost =
+              if opts.bindHost == "0.0.0.0"
+                then "127.0.0.1"
+                else opts.bindHost
+            cbs =
+              GhciCallbacks
+                { onStatus = putStrLn . T.unpack
+                , onReloadOk = notifyDevClearError hub
+                , onReloadError = \err -> do
+                    hPutStrLn stderr ("[ghci] Error:\n" <> T.unpack err)
+                    notifyDevError hub err
+                , onRestarted = do
+                    rev <- nextRev revRef
+                    notifyDeckReload hub rev
+                }
+        sess <-
+          startGhciSession
+            GhciConfig
+              { project = proj
+              , ghciHost = gHost
+              , ghciPort = gPort
+              , assetsDir = opts.outDir
+              , callbacks = cbs
+              }
+        pure (Just sess)
+      (Just proj, False) -> do
+        putStrLn
+          ( "[dev] Haskell deck detected ("
+              <> proj.cabalFile
+              <> "); --no-ghci enabled -> using fast -O0 Wasm dev rebuilds."
+          )
+        pure Nothing
+      (Nothing, _) -> do
+        putStrLn "[dev] Pure Markdown deck -> instant CSS/HTML HMR enabled."
+        pure Nothing
+
+  watchRoots <- collectWatchRoots deckDir
+  putStrLn ("[dev] Watching: " <> unwords watchRoots)
+  watcherTid <-
+    forkIO $
+      watchDirectories
+        watchRoots
+        [opts.outDir]
+        200
+        ( handleWatchEvent
+            fmtDiag
+            opts
+            deckDir
+            themeRef
+            revRef
+            hub
+            mProject
+            mGhciSession
+        )
+
+  let srvCfg =
+        ServerConfig
+          { distDir = opts.outDir
+          , bindHost = opts.bindHost
+          , port = opts.port
+          , annotationsFile = initialAnn
+          , devGhciUrl = fmap getGhciMainUrl mGhciSession
+          }
+  runSlideServerWithHub srvCfg hub
+    `finally` do
+      killThread watcherTid
+      maybe (pure ()) stopGhciSession mGhciSession
+
+handleWatchEvent
+  :: (CompileDiagnostic -> Text)
+  -> DevOptions
+  -> FilePath
+  -> IORef Text
+  -> IORef Int
+  -> SyncHub
+  -> Maybe HaskellDeckProject
+  -> Maybe GhciSession
+  -> [FilePath]
+  -> IO ()
+handleWatchEvent
+  fmtDiag
+  opts
+  deckDir
+  themeRef
+  revRef
+  hub
+  mProject
+  mGhci
+  changed = do
+    let kind = foldMap classifyFileName changed
+    case kind of
+      ChangeNone -> pure ()
+      ChangeCssOnly -> do
+        putStrLn
+          ( "[dev] CSS changed ("
+              <> show (length changed)
+              <> " file(s)) -> hot-reloading CSS"
+          )
+        themeName <- readIORef themeRef
+        bundleCssAssets deckDir themeName opts.outDir
+        rev <- nextRev revRef
+        notifyHotCss hub rev
+      ChangeDeckContent -> do
+        putStrLn ("[dev] Deck content changed -> rebuilding HTML...")
+        res <- tryBuildDeckToDir fmtDiag opts.mdPath opts.outDir
+        case res of
+          Left err -> do
+            hPutStrLn stderr ("[dev] Compile error:\n" <> T.unpack err)
+            notifyDevError hub err
+          Right cr -> do
+            writeIORef themeRef cr.manifest.config.theme
+            rev <- nextRev revRef
+            notifyDevClearError hub
+            notifyHotDeck hub rev
+            putStrLn
+              ( "[dev] Hot-reloaded "
+                  <> show (length cr.manifest.slides)
+                  <> " slides (rev "
+                  <> T.unpack rev
+                  <> ")"
+              )
+      ChangeHaskellSource ->
+        case (mGhci, mProject) of
+          (Just sess, _) -> reloadGhciSession sess
+          (Nothing, Just proj) -> do
+            putStrLn
+              "[dev] Haskell source changed -> running fast -O0 Wasm rebuild..."
+            res <- buildFastDevWasm proj opts.outDir
+            case res of
+              Left err -> do
+                hPutStrLn stderr ("[dev] Wasm build error:\n" <> T.unpack err)
+                notifyDevError hub err
+              Right () -> do
+                rev <- nextRev revRef
+                notifyDevClearError hub
+                notifyDeckReload hub rev
+                putStrLn
+                  ("[dev] Rebuilt fast dev Wasm (rev " <> T.unpack rev <> ")")
+          (Nothing, Nothing) -> pure ()
+      ChangeCabalConfig ->
+        case (mGhci, mProject) of
+          (Just sess, _) -> restartGhciSession sess
+          (Nothing, Just proj) -> do
+            putStrLn
+              "[dev] Cabal config changed -> running fast -O0 Wasm rebuild..."
+            res <- buildFastDevWasm proj opts.outDir
+            case res of
+              Left err -> do
+                hPutStrLn stderr ("[dev] Wasm build error:\n" <> T.unpack err)
+                notifyDevError hub err
+              Right () -> do
+                rev <- nextRev revRef
+                notifyDevClearError hub
+                notifyDeckReload hub rev
+          (Nothing, Nothing) -> pure ()
+
+-- | Fast @--no-ghci@ development Wasm build: compiles at @-O0@ and skips
+-- @wasm-opt@ to cut incremental rebuild times roughly in half.
+buildFastDevWasm :: HaskellDeckProject -> FilePath -> IO (Either Text ())
+buildFastDevWasm proj outDir = do
+  let buildDir = "dist-wasm-dev"
+      exeTarget = "exe:" <> T.unpack proj.executableName
+      cabalArgs =
+        [ "--project-file=" <> proj.wasmProjectFile
+        , "--builddir=" <> buildDir
+        , "build"
+        , "-O0"
+        , "-j4"
+        , exeTarget
+        ]
+  (ec1, out1, err1) <-
+    runProc proj.projectDir "cabal" cabalArgs
+  case ec1 of
+    ExitFailure _ -> pure (Left (T.pack (err1 <> "\n" <> out1)))
+    ExitSuccess -> do
+      (ec2, out2, err2) <-
+        runProc
+          proj.projectDir
+          "cabal"
+          [ "--project-file=" <> proj.wasmProjectFile
+          , "--builddir=" <> buildDir
+          , "list-bin"
+          , exeTarget
+          ]
+      case ec2 of
+        ExitFailure _ -> pure (Left (T.pack err2))
+        ExitSuccess -> do
+          let wasmBin = lastNonEmptyLine out2
+          (ec3, libdirOut, err3) <-
+            runProc proj.projectDir "wasm32-wasi-ghc-9.12" ["--print-libdir"]
+          case ec3 of
+            ExitFailure _ -> pure (Left (T.pack err3))
+            ExitSuccess -> do
+              let postLink = lastNonEmptyLine libdirOut </> "post-link.mjs"
+                  rtOut = outDir </> "runtime"
+                  outJs = rtOut </> "ghc_wasm_jsffi.js"
+                  outWasm = rtOut </> "slidenotes-runtime.wasm"
+              createDirectoryIfMissing True rtOut
+              (ec4, out4, err4) <-
+                runProc
+                  proj.projectDir
+                  postLink
+                  ["-i", wasmBin, "-o", outJs]
+              case ec4 of
+                ExitFailure _ -> pure (Left (T.pack (err4 <> "\n" <> out4)))
+                ExitSuccess -> do
+                  copyFile wasmBin outWasm
+                  pure (Right ())
+
+runProc :: FilePath -> FilePath -> [String] -> IO (ExitCode, String, String)
+runProc dir exe args =
+  readCreateProcessWithExitCode ((proc exe args){cwd = Just dir}) ""
+    `catch` (\(e :: SomeException) -> pure (ExitFailure 1, "", show e))
+
+lastNonEmptyLine :: String -> String
+lastNonEmptyLine raw =
+  case reverse (filter (not . null) (map stripCR (lines raw))) of
+    (l : _) -> l
+    [] -> ""
+  where
+    stripCR = dropWhileEnd (\c -> c == '\r' || c == ' ' || c == '\t')
+
+collectWatchRoots :: FilePath -> IO [FilePath]
+collectWatchRoots deckDir = do
+  let extras =
+        [ "themes"
+        , "assets" </> "runtime"
+        ]
+  existingExtras <- filterMExists extras
+  pure (deckDir : existingExtras)
+  where
+    filterMExists [] = pure []
+    filterMExists (p : ps) = do
+      ex <- doesDirectoryExist p
+      rest <- filterMExists ps
+      pure (if ex then p : rest else rest)
+
+nextRev :: IORef Int -> IO Text
+nextRev ref =
+  atomicModifyIORef' ref (\n -> (n + 1, T.pack (show n)))
+
+copyFirstExists :: [FilePath] -> FilePath -> IO ()
+copyFirstExists [] _ = pure ()
+copyFirstExists (src : rest) dst = do
+  exists <- doesFileExist src
+  if exists
+    then copyFile src dst
+    else copyFirstExists rest dst

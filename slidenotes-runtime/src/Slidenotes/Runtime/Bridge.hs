@@ -12,6 +12,7 @@ module Slidenotes.Runtime.Bridge
   , subscribeResize
   , subscribeSyncTransport
   , subscribeWidgetEvents
+  , subscribeHotReload
   , sendSyncMessage
   , openPresenterWindow
   , mountPresenterNotes
@@ -20,6 +21,11 @@ module Slidenotes.Runtime.Bridge
   , applyRemoteInkStroke
   , clearSlideInk
   , reloadWindow
+  , hotReloadCss
+  , hotReloadDeckHtml
+  , triggerHotWidgets
+  , showDevErrorOverlay
+  , clearDevErrorOverlay
   )
 where
 
@@ -304,6 +310,68 @@ reloadWindow :: IO ()
 reloadWindow = do
   bridge <- jsg "__snBridge"
   void $ bridge # "reloadWindow" $ ()
+
+-- | Refresh stylesheets in-place without reloading the page or Wasm runtime.
+hotReloadCss :: Text -> IO ()
+hotReloadCss rev = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "hotReloadCss" $ [ms rev]
+
+-- | Fetch updated prerendered slide templates & manifest HTML in-place without
+-- reloading the Wasm runtime, then emit a manifest hot-reload event.
+hotReloadDeckHtml :: Text -> IO ()
+hotReloadDeckHtml rev = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "hotReloadDeckHtml" $ [ms rev]
+
+-- | Signal the active Miso runtime to re-mount widgets on the current slide
+-- using the freshly hot-swapped 'WidgetRegistry'.
+triggerHotWidgets :: IO ()
+triggerHotWidgets = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "triggerHotWidgets" $ ()
+
+-- | Display a non-destructive floating compiler error overlay in dev mode.
+showDevErrorOverlay :: Text -> IO ()
+showDevErrorOverlay errMsg = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "showDevErrorOverlay" $ [ms errMsg]
+
+-- | Dismiss the dev-mode compiler error overlay.
+clearDevErrorOverlay :: IO ()
+clearDevErrorOverlay = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "clearDevErrorOverlay" $ ()
+
+-- | Miso 'Sub' listening to live-dev hot-reload triggers (@"manifest"@ after
+-- in-place HTML template swap, and @"widgets"@ after GHCi widget hot-swap).
+-- SAFETY: The JS callback allocated by 'syncCallback1' is released by
+-- 'freeFunction' inside 'createSub'\'s bracket cleanup on unmount.
+subscribeHotReload
+  :: (DeckManifest -> action)
+  -> action
+  -> Sub model action
+subscribeHotReload onManifest onWidgets sink _getModel =
+  createSub acquire release sink _getModel
+  where
+    acquire = do
+      bridge <- jsg "__snBridge"
+      cb <- syncCallback1 $ \kindVal -> do
+        mKind <- fmap (fromMisoString @Text) <$> fromJSVal kindVal
+        case mKind of
+          Just "manifest" -> do
+            mRes <- readEmbeddedManifest
+            case mRes of
+              Right newManifest -> sink (onManifest newManifest)
+              Left _ -> pure ()
+          Just "widgets" -> sink onWidgets
+          _ -> pure ()
+      void $ bridge # "addHotReloadListener" $ [cb]
+      pure (bridge, cb)
+
+    release (bridge, cb) = do
+      void $ bridge # "removeHotReloadListener" $ [cb]
+      freeFunction (Function cb)
 
 -- | Miso 'Sub' listening to incoming 'SyncMessage's from BroadcastChannel or WebSocket.
 -- SAFETY: The JS callback allocated by 'syncCallback1' is released by

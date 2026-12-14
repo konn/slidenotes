@@ -8,6 +8,7 @@ module Slidenotes.Runtime.App
   )
 where
 
+import Data.IORef (IORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
@@ -30,20 +31,26 @@ import Slidenotes.Core.Types
   , ShortcutAction (..)
   , SlideIndex (..)
   , SlideTransition
+  , StepDirection (..)
   )
 import Slidenotes.FRP.Types (WidgetEvent)
 import Slidenotes.FRP.Widgets (WidgetRegistry)
 import Slidenotes.Runtime.Bridge
   ( applyRemoteInkStroke
   , applyRemoteLaser
+  , clearDevErrorOverlay
   , clearSlideInk
+  , hotReloadCss
+  , hotReloadDeckHtml
   , mountPresenterNotes
   , openPresenterWindow
   , reloadWindow
   , renderAllPrintSlides
   , sendSyncMessage
   , setToolFlags
+  , showDevErrorOverlay
   , subscribeGestures
+  , subscribeHotReload
   , subscribeKeyboard
   , subscribeResize
   , subscribeSyncTransport
@@ -64,18 +71,20 @@ data Action
   | MsgToggleOverview
   | MsgSync !SyncMessage
   | MsgWidgetEvent !Int !WidgetEvent
+  | MsgHotManifest !DeckManifest
+  | MsgHotWidgets
   deriving (Show, Eq)
 
 -- | Construct the top-level Miso 'App' for a hydrated 'DeckManifest'.
 slidenotesApp
   :: WidgetHostPool
-  -> WidgetRegistry
+  -> IORef WidgetRegistry
   -> DeckManifest
   -> ViewMode
   -> RuntimeState
   -> App RuntimeState Action
-slidenotesApp pool registry manifest mode initState =
-  (component initState (updateModel pool registry) viewApp)
+slidenotesApp pool registryRef manifest mode initState =
+  (component initState (updateModel pool registryRef) viewApp)
     { mount = Just MsgInit
     , mountPoint = Just "sn-app"
     , subs =
@@ -87,16 +96,17 @@ slidenotesApp pool registry manifest mode initState =
             , subscribeResize MsgResize
             , subscribeSyncTransport MsgSync
             , subscribeWidgetEvents MsgWidgetEvent
+            , subscribeHotReload MsgHotManifest MsgHotWidgets
             ]
     }
 
 -- | Pure state transition + scheduled browser DOM & sync effects.
 updateModel
   :: WidgetHostPool
-  -> WidgetRegistry
+  -> IORef WidgetRegistry
   -> Action
   -> Effect () () RuntimeState Action
-updateModel pool registry = \case
+updateModel pool registryRef = \case
   MsgInit -> do
     st <- get
     let (lw, lh, _) =
@@ -109,6 +119,7 @@ updateModel pool registry = \case
         io_ (renderAllPrintSlides lw lh st.manifest pm)
       ModePresenter ->
         io_ $ do
+          registry <- readIORef registryRef
           let tr = resolveSlideTransition st
           syncSlideDom
             pool
@@ -127,6 +138,7 @@ updateModel pool registry = \case
         io_ (mountPresenterNotes st.slide)
       _ ->
         io_ $ do
+          registry <- readIORef registryRef
           let tr = resolveSlideTransition st
           syncSlideDom
             pool
@@ -152,7 +164,7 @@ updateModel pool registry = \case
       _ -> do
         let next = applyShortcutAction scAct prev
         put next
-        scheduleDomSync True pool registry prev next
+        scheduleDomSync True pool registryRef prev next
         if prev.laserActive /= next.laserActive
           || prev.inkActive /= next.inkActive
           then io_ (setToolFlags next.laserActive next.inkActive)
@@ -161,7 +173,7 @@ updateModel pool registry = \case
     prev <- get
     let next = jumpTo sIdx cIdx prev
     put next
-    scheduleDomSync True pool registry prev next
+    scheduleDomSync True pool registryRef prev next
   MsgResize w h -> do
     prev <- get
     let next = setViewport w h prev
@@ -192,19 +204,19 @@ updateModel pool registry = \case
                 next.viewportWidth
                 next.viewportHeight
             tr = resolveSlideTransition next
-        io_
-          ( syncSlideDom
-              pool
-              registry
-              next.manifest.config.theme
-              lw
-              lh
-              next.slide
-              next.click
-              next.direction
-              tr
-              next.manifest.macros
-          )
+        io_ $ do
+          registry <- readIORef registryRef
+          syncSlideDom
+            pool
+            registry
+            next.manifest.config.theme
+            lw
+            lh
+            next.slide
+            next.click
+            next.direction
+            tr
+            next.manifest.macros
       _ -> pure ()
   MsgSync syncMsg -> do
     prev <- get
@@ -212,12 +224,82 @@ updateModel pool registry = \case
       MsgSyncNav nav -> do
         let next = jumpTo nav.slide nav.click prev
         put next
-        scheduleDomSync False pool registry prev next
+        scheduleDomSync False pool registryRef prev next
       MsgLaserMove lp -> io_ (applyRemoteLaser lp)
       MsgInkStroke st -> io_ (applyRemoteInkStroke st)
       MsgInkClear sIdx -> io_ (clearSlideInk sIdx)
       MsgReloadDeck _ -> io_ reloadWindow
+      MsgHotCss rev -> io_ (hotReloadCss rev)
+      MsgHotDeck rev -> io_ (hotReloadDeckHtml rev)
+      MsgDevError errMsg -> io_ (showDevErrorOverlay errMsg)
+      MsgDevClearError -> io_ clearDevErrorOverlay
       _ -> pure ()
+  MsgHotManifest newManifest -> do
+    prev <- get
+    let next = reloadManifest newManifest prev
+    put next
+    let (lw, lh, _) =
+          computeStageScale
+            next.manifest.config
+            next.viewportWidth
+            next.viewportHeight
+    case next.mode of
+      ModePrint _ -> pure ()
+      ModeRemote -> io_ (mountPresenterNotes next.slide)
+      ModePresenter ->
+        io_ $ do
+          registry <- readIORef registryRef
+          syncSlideDom
+            pool
+            registry
+            next.manifest.config.theme
+            lw
+            lh
+            next.slide
+            next.click
+            next.direction
+            Nothing
+            next.manifest.macros
+          mountPresenterNotes next.slide
+      _ ->
+        io_ $ do
+          registry <- readIORef registryRef
+          syncSlideDom
+            pool
+            registry
+            next.manifest.config.theme
+            lw
+            lh
+            next.slide
+            next.click
+            next.direction
+            Nothing
+            next.manifest.macros
+          syncUrlHash next.slide next.click
+  MsgHotWidgets -> do
+    st <- get
+    let (lw, lh, _) =
+          computeStageScale
+            st.manifest.config
+            st.viewportWidth
+            st.viewportHeight
+    case st.mode of
+      ModePrint _ -> pure ()
+      ModeRemote -> pure ()
+      _ ->
+        io_ $ do
+          registry <- readIORef registryRef
+          syncSlideDom
+            pool
+            registry
+            st.manifest.config.theme
+            lw
+            lh
+            st.slide
+            st.click
+            StepJump
+            Nothing
+            st.manifest.macros
   MsgWidgetEvent wIdx ev -> do
     st <- get
     io_
@@ -235,11 +317,11 @@ updateModel pool registry = \case
 scheduleDomSync
   :: Bool
   -> WidgetHostPool
-  -> WidgetRegistry
+  -> IORef WidgetRegistry
   -> RuntimeState
   -> RuntimeState
   -> Effect () () RuntimeState Action
-scheduleDomSync shouldBroadcast pool registry prev next =
+scheduleDomSync shouldBroadcast pool registryRef prev next =
   let (lw, lh, _) =
         computeStageScale
           next.manifest.config
@@ -261,6 +343,7 @@ scheduleDomSync shouldBroadcast pool registry prev next =
         ModeNormal
           | prev.mode /= ModeNormal || prev.slide /= next.slide ->
               io_ $ do
+                registry <- readIORef registryRef
                 let tr = resolveSlideTransition next
                 syncSlideDom
                   pool
@@ -292,7 +375,8 @@ scheduleDomSync shouldBroadcast pool registry prev next =
           io_ $ do
             let tr = resolveSlideTransition next
             if prev.slide /= next.slide
-              then
+              then do
+                registry <- readIORef registryRef
                 syncSlideDom
                   pool
                   registry

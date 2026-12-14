@@ -8,6 +8,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
 import Slidenotes.CLI (Command (..), formatDiagnostic, parserInfo)
+import Slidenotes.CLI.Dev (DevOptions (..))
 import Slidenotes.CLI.Scaffold (InitOptions (..))
 import Slidenotes.Compiler (CompileDiagnostic (..), DiagSeverity (..))
 
@@ -42,9 +43,39 @@ test_cli =
         case execParserPure defaultPrefs parserInfo ["add-widgets", "my-talk"] of
           Success cmd -> cmd @?= CmdAddWidgets "my-talk"
           other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "parses dev (default GHCi and --no-ghci) and serve --watch" $ do
+        case execParserPure defaultPrefs parserInfo ["dev", "slides.md"] of
+          Success cmd ->
+            cmd
+              @?= CmdDev
+                DevOptions
+                  { mdPath = "slides.md"
+                  , outDir = "dist"
+                  , bindHost = "127.0.0.1"
+                  , port = 3030
+                  , useGhci = True
+                  , ghciPort = Nothing
+                  }
+          other -> assertFailure ("Expected Success, got: " <> show other)
+        case execParserPure defaultPrefs parserInfo ["dev", "slides.md", "--no-ghci", "--ghci-port", "4041", "-p", "4040"] of
+          Success cmd ->
+            cmd
+              @?= CmdDev
+                DevOptions
+                  { mdPath = "slides.md"
+                  , outDir = "dist"
+                  , bindHost = "127.0.0.1"
+                  , port = 4040
+                  , useGhci = False
+                  , ghciPort = Just 4041
+                  }
+          other -> assertFailure ("Expected Success, got: " <> show other)
+        case execParserPure defaultPrefs parserInfo ["serve", "slides.md", "-p", "4040", "--watch"] of
+          Success cmd -> cmd @?= CmdServe "slides.md" "dist" "0.0.0.0" 4040 True True Nothing
+          other -> assertFailure ("Expected Success, got: " <> show other)
     , testCase "parses serve and export-pdf subcommands" $ do
         case execParserPure defaultPrefs parserInfo ["serve", "slides.md", "-p", "4040"] of
-          Success cmd -> cmd @?= CmdServe "slides.md" "dist" "0.0.0.0" 4040
+          Success cmd -> cmd @?= CmdServe "slides.md" "dist" "0.0.0.0" 4040 False True Nothing
           other -> assertFailure ("Expected Success, got: " <> show other)
         case execParserPure defaultPrefs parserInfo ["export-pdf", "slides.md", "-o", "out.pdf", "--with-clicks"] of
           Success cmd -> cmd @?= CmdExportPdf "slides.md" "out.pdf" True

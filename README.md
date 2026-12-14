@@ -107,7 +107,7 @@ easingCurveWidget =
 | **FRP & Graphics** | Single-runtime **Miso (1.15)** Wasm app hosting isolated **`dunai` FRP** widgets via `Miso.Canvas` + `Miso.Subscription.RAF`, **`diagrams`** / **`Rasterific`** bridges, and Cabal-based user widget libraries with full HLS/IDE support |
 | **Agent-Ready** | Designed for both human-first and agent-first authoring, with a planned distributable **`slidenotes` Authoring Agent Skill** (`skills/slidenotes/`) for Claude, ChatGPT/Codex, and Antigravity |
 | **Config & Themes** | TOML / YAML configuration for presenter display, transitions, and keyboard shortcuts (fast repeat, `↑`/`↓` peek-and-return stack); pure-CSS `--sn-*` themes with a **Sli.dev** CSS/layout compatibility layer |
-| **Live Delivery & Export** | Presenter view (`/presenter`), LAN remote over WebSocket (`slidenotes serve` with QR code), `BroadcastChannel` static sync, virtual laser pointer, ephemeral/persistent ink overlay, and high-fidelity **PDF export** (`?print` + `slidenotes export pdf` via headless Chrome CDP, zero Node.js) |
+| **Live Dev & Delivery** | Real-time `slidenotes dev` file watcher with zero-reload CSS/HTML HMR, floating error overlay, default **`GHCI_BROWSER=1`** live Haskell widget hot-swap (`--no-ghci` for fast `-O0` Wasm), presenter view (`/presenter`), LAN remote over WebSocket (`slidenotes serve`), laser pointer, ink overlay, and headless Chrome CDP **PDF export** |
 | **Build Pipeline** | Incremental **Shake** build system (`shake-slidenotes`) with multi-project Cabal files (`cabal.project`, `cabal-wasm.project`, `cabal-shake.project`) and `ghc-wasm-compat` for native HLS support |
 
 ---

@@ -228,6 +228,10 @@ data SyncMessage
   | MsgInkClear !SlideIndex
   | MsgPresenterTimer !TimerPayload
   | MsgReloadDeck !Text
+  | MsgHotCss !Text
+  | MsgHotDeck !Text
+  | MsgDevError !Text
+  | MsgDevClearError
   deriving stock (Show, Eq, Generic)
 
 instance ToJSON SyncMessage where
@@ -247,6 +251,14 @@ instance ToJSON SyncMessage where
       Aeson.object ["type" .= ("presenter_timer" :: Text), "payload" .= p]
     MsgReloadDeck rev ->
       Aeson.object ["type" .= ("reload_deck" :: Text), "revision" .= rev]
+    MsgHotCss rev ->
+      Aeson.object ["type" .= ("hot_css" :: Text), "revision" .= rev]
+    MsgHotDeck rev ->
+      Aeson.object ["type" .= ("hot_deck" :: Text), "revision" .= rev]
+    MsgDevError msg ->
+      Aeson.object ["type" .= ("dev_error" :: Text), "message" .= msg]
+    MsgDevClearError ->
+      Aeson.object ["type" .= ("dev_clear_error" :: Text)]
 
 instance FromJSON SyncMessage where
   parseJSON = withObject "SyncMessage" $ \o -> do
@@ -260,4 +272,8 @@ instance FromJSON SyncMessage where
       "ink_clear" -> MsgInkClear <$> o .: "slide"
       "presenter_timer" -> MsgPresenterTimer <$> o .: "payload"
       "reload_deck" -> MsgReloadDeck <$> o .: "revision"
+      "hot_css" -> MsgHotCss <$> o .: "revision"
+      "hot_deck" -> MsgHotDeck <$> o .: "revision"
+      "dev_error" -> MsgDevError <$> o .: "message"
+      "dev_clear_error" -> pure MsgDevClearError
       other -> fail ("Unknown SyncMessage type: " <> T.unpack other)

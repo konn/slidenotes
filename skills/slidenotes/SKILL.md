@@ -21,7 +21,8 @@ description: Author, structure, style, build, serve, and export interactive pres
 ```bash
 slidenotes check slides.md                 # Static lint: slide count, clicks, macros, anchors, widgets
 slidenotes build slides.md -o dist/        # Compile deck -> static HTML + CSS + Wasm bundle
-slidenotes serve slides.md --port 3030     # Dev & LAN presenter server (live reload + /presenter + /remote)
+slidenotes dev slides.md --port 3030       # Live dev mode: file watcher, instant CSS/HTML HMR, default GHCi Wasm (--no-ghci for -O0 Wasm)
+slidenotes serve slides.md --port 3030     # LAN presenter server (+ /presenter + /remote; pass --watch for live reload)
 slidenotes export-pdf slides.md -o out.pdf # Headless Chrome CDP PDF export (add --with-clicks for stepped PDF)
 ```
 

@@ -20,6 +20,7 @@ module Slidenotes.Runtime.Model
   , peekPrevSlide
   , skipOrReturn
   , jumpTo
+  , reloadManifest
   , applyShortcutAction
   , toggleOverview
   , setViewport
@@ -269,6 +270,37 @@ jumpTo rawSlide rawClick st
   | otherwise =
       let (s', c') = clampNav st.manifest rawSlide rawClick
        in setNav s' c' StepJump st.breadcrumbs (setMode ModeNormal st)
+
+-- | Replace the active 'DeckManifest' during live-dev hot reload while
+-- preserving the current @(slide, click)@ (clamped to the new bounds), mode,
+-- viewport, and tool flags.
+reloadManifest :: DeckManifest -> RuntimeState -> RuntimeState
+reloadManifest
+  newManifest
+  RuntimeState
+    { slide
+    , click
+    , mode
+    , breadcrumbs
+    , viewportWidth
+    , viewportHeight
+    , laserActive
+    , inkActive
+    } =
+    let (s', c') = clampNav newManifest slide click
+     in RuntimeState
+          { manifest = newManifest
+          , slide = s'
+          , click = c'
+          , direction = StepJump
+          , mode
+          , breadcrumbs
+          , viewportWidth
+          , viewportHeight
+          , laserActive
+          , inkActive
+          , slideCount = length newManifest.slides
+          }
 
 -- | Toggle between 'ModeNormal' and 'ModeOverview' (no-op in print/presenter modes).
 toggleOverview :: RuntimeState -> RuntimeState
