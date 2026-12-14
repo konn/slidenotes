@@ -1,5 +1,4 @@
 import: ./cabal-common.project
-
 packages:
   slidenotes-core/*.cabal
   slidenotes-compiler/*.cabal

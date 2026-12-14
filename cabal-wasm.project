@@ -1,8 +1,6 @@
 import: ./cabal-common.project
-
 with-compiler: wasm32-wasi-ghc-9.12
 with-hc-pkg: wasm32-wasi-ghc-pkg-9.12
-
 packages:
   slidenotes-core/*.cabal
   slidenotes-frp/*.cabal
