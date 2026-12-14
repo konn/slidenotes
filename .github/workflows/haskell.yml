@@ -98,7 +98,7 @@ jobs:
 
       - name: Test Standalone CDCL Example Deck
         working-directory: examples/cdcl-sat-solvers
-        run: cabal test -j4 cdcl-slides --test-show-details=direct
+        run: cabal test -j4 --enable-tests test:cdcl-slides-test --test-show-details=direct
 
   tilia:
     name: Tilia
