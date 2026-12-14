@@ -36,6 +36,7 @@ module Slidenotes.Core.Types
   , ShortcutAction (..)
   , parseShortcutAction
   , renderShortcutAction
+  , normalizeInputTrigger
   , ShortcutConfig (..)
   , defaultShortcutConfig
   , DeckConfig (..)
@@ -499,6 +500,10 @@ instance FromJSON PresenterConfig where
 data ShortcutAction
   = ActNextStep
   | ActPrevStep
+  | ActSlideStart
+  | ActSlideEnd
+  | ActFirstSlide
+  | ActLastSlide
   | ActPeekPrevSlide
   | ActSkipOrReturn
   | ActToggleLaser
@@ -513,11 +518,17 @@ parseShortcutAction :: Text -> ShortcutAction
 parseShortcutAction raw = case T.toLower (T.strip raw) of
   "next_step" -> ActNextStep
   "prev_step" -> ActPrevStep
+  "slide_start" -> ActSlideStart
+  "slide_end" -> ActSlideEnd
+  "first_slide" -> ActFirstSlide
+  "last_slide" -> ActLastSlide
   "peek_prev_slide" -> ActPeekPrevSlide
   "skip_or_return" -> ActSkipOrReturn
   "toggle_laser" -> ActToggleLaser
   "toggle_ink" -> ActToggleInk
+  "toggle_pen" -> ActToggleInk
   "clear_ink" -> ActClearInk
+  "clear_pen" -> ActClearInk
   "toggle_overview" -> ActToggleOverview
   "open_presenter" -> ActOpenPresenter
   other -> ActCustom other
@@ -526,6 +537,10 @@ renderShortcutAction :: ShortcutAction -> Text
 renderShortcutAction = \case
   ActNextStep -> "next_step"
   ActPrevStep -> "prev_step"
+  ActSlideStart -> "slide_start"
+  ActSlideEnd -> "slide_end"
+  ActFirstSlide -> "first_slide"
+  ActLastSlide -> "last_slide"
   ActPeekPrevSlide -> "peek_prev_slide"
   ActSkipOrReturn -> "skip_or_return"
   ActToggleLaser -> "toggle_laser"
@@ -547,6 +562,37 @@ instance ToJSONKey ShortcutAction where
 instance FromJSONKey ShortcutAction where
   fromJSONKey = Aeson.FromJSONKeyText parseShortcutAction
 
+-- | Normalize any keyboard shortcut or pointer/touch gesture token into a
+-- canonical lowercase form for case- and separator-insensitive matching.
+--
+-- Accepts both camelCase (@"TapCenter"@, @"DoubleTap"@, @"SwipeRight"@) and
+-- kebab\/snake aliases (@"tap-center"@, @"double_tap"@, @"swipe-right"@,
+-- @"PageDn"@).
+normalizeInputTrigger :: Text -> Text
+normalizeInputTrigger raw =
+  let s = T.strip raw
+   in case s of
+        "+" -> "+"
+        _ ->
+          let (prefix, hasPlusKey) =
+                case T.stripSuffix "++" s of
+                  Just p -> (p, True)
+                  Nothing -> (s, False)
+              parts = map normalizePart (T.splitOn "+" prefix)
+           in T.intercalate "+" (if hasPlusKey then parts <> ["+"] else parts)
+  where
+    normalizePart part =
+      let p = T.toLower (T.strip part)
+       in if T.length p <= 1
+            then p
+            else case T.filter (\c -> c /= '-' && c /= '_') p of
+              "pagedn" -> "pagedown"
+              "pgdn" -> "pagedown"
+              "pgup" -> "pageup"
+              "spacebar" -> "space"
+              "esc" -> "escape"
+              collapsed -> collapsed
+
 data ShortcutConfig = ShortcutConfig
   { repeatInitialMs :: !Int
   , repeatIntervalMs :: !Int
@@ -561,15 +607,25 @@ defaultShortcutConfig =
     , repeatIntervalMs = 60
     , bindings =
         Map.fromList
-          [ (ActNextStep, ["ArrowRight", "Space", "PageDown"])
-          , (ActPrevStep, ["ArrowLeft", "PageUp"])
-          , (ActPeekPrevSlide, ["ArrowUp"])
-          , (ActSkipOrReturn, ["ArrowDown"])
+          [ ( ActNextStep
+            , ["ArrowRight", "Space", "TapCenter", "ClickCenter", "SwipeRight"]
+            )
+          , ( ActPrevStep
+            , ["ArrowLeft", "TapLeft", "ClickLeft", "SwipeLeft"]
+            )
+          , ( ActSlideStart
+            , ["ArrowUp", "PageUp", "SwipeUp"]
+            )
+          , ( ActSlideEnd
+            , ["ArrowDown", "PageDown", "SwipeDown"]
+            )
+          , (ActFirstSlide, ["Home"])
+          , (ActLastSlide, ["End"])
           , (ActToggleLaser, ["l"])
-          , (ActToggleInk, ["d"])
-          , (ActClearInk, ["Shift+d"])
+          , (ActToggleInk, ["p"])
+          , (ActClearInk, ["Shift+p", "Shift+d"])
           , (ActToggleOverview, ["o"])
-          , (ActOpenPresenter, ["p"])
+          , (ActOpenPresenter, ["s"])
           ]
     }
 

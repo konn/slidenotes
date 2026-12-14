@@ -15,6 +15,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Scientific qualified as Sci
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -220,6 +221,15 @@ applyConfigValue base (Object root) = do
               | (k, v) <- KM.toList bo
               , Just vals <- [valueToTextList v]
               ]
+      claimedTriggers =
+        Set.fromList
+          (map normalizeInputTrigger (concat (Map.elems bindingsOverride)))
+      prunedDefaults =
+        Map.map
+          ( filter
+              (\t -> not (Set.member (normalizeInputTrigger t) claimedTriggers))
+          )
+          s0.bindings
       s1 =
         ShortcutConfig
           { repeatInitialMs =
@@ -230,7 +240,7 @@ applyConfigValue base (Object root) = do
               fromMaybe
                 s0.repeatIntervalMs
                 (scObj >>= lookupInt ["repeat_interval_ms", "repeatIntervalMs"])
-          , bindings = Map.union bindingsOverride s0.bindings
+          , bindings = Map.union bindingsOverride prunedDefaults
           }
   Right
     DeckConfig

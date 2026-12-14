@@ -8,7 +8,7 @@ module Slidenotes.Runtime.Bridge
   , renderAllPrintSlides
   , syncUrlHash
   , subscribeKeyboard
-  , subscribeSwipe
+  , subscribeGestures
   , subscribeResize
   , subscribeSyncTransport
   , subscribeWidgetEvents
@@ -71,9 +71,12 @@ import Slidenotes.FRP.Types (WidgetEvent)
 import Slidenotes.FRP.Widgets (WidgetRegistry)
 import Slidenotes.Runtime.Model
   ( PrintMode (..)
+  , decodeGestureEvent
+  , hasDoubleClickBinding
+  , hasDoubleTapBinding
   , normalizeKeyCombo
+  , resolveGesture
   , resolveShortcut
-  , resolveSwipeAction
   )
 import Slidenotes.Runtime.Overlay (MeasuredOverlay (..), buildOverlaySvg)
 import Slidenotes.Runtime.Widgets
@@ -96,12 +99,13 @@ readEmbeddedManifest = do
           pure (Left ("Failed to decode DeckManifest: " <> T.pack err))
         Right manifest -> pure (Right manifest)
 
--- | Read @(innerWidth, innerHeight, pathname, search, hash)@.
+-- | Read @(viewportWidth, viewportHeight, pathname, search, hash)@.
 readWindowContext :: IO (Double, Double, Text, Text, Text)
 readWindowContext = do
+  bridge <- jsg "__snBridge"
+  wVal <- bridge # "readViewportWidth" $ ()
+  hVal <- bridge # "readViewportHeight" $ ()
   win <- jsg "window"
-  wVal <- win ! "innerWidth"
-  hVal <- win ! "innerHeight"
   loc <- win ! "location"
   pathVal <- loc ! "pathname"
   searchVal <- loc ! "search"
@@ -391,30 +395,35 @@ subscribeWidgetEvents toAction sink _getModel =
       void $ bridge # "removeWidgetEventListener" $ [cb]
       freeFunction (Function cb)
 
--- | Miso 'Sub' reporting 4-way mobile touch swipes (left/right/up/down) mapped
--- via 'resolveSwipeAction' into stepping actions.
+-- | Miso 'Sub' reporting unified pointer\/touch gestures (tap, double-tap,
+-- click, double-click, and 4-way swipes) resolved through 'ShortcutConfig'.
 -- SAFETY: The JS callback allocated by 'syncCallback2' is released by
 -- 'freeFunction' inside 'createSub'\'s bracket cleanup on unmount.
-subscribeSwipe :: (ShortcutAction -> action) -> Sub model action
-subscribeSwipe toAction sink _getModel =
+subscribeGestures
+  :: ShortcutConfig
+  -> (ShortcutAction -> action)
+  -> Sub model action
+subscribeGestures cfg toAction sink _getModel =
   createSub acquire release sink _getModel
   where
     acquire = do
       bridge <- jsg "__snBridge"
-      cb <- syncCallback2 $ \dxVal dyVal -> do
-        mdx <- fromJSVal dxVal
-        mdy <- fromJSVal dyVal
-        case (mdx, mdy) of
-          (Just dx, Just dy) ->
-            case resolveSwipeAction dx dy of
+      cb <- syncCallback2 $ \kindVal argVal -> do
+        mKind <- fmap (fromMisoString @Text) <$> fromJSVal kindVal
+        mArg <- fmap (fromMisoString @Text) <$> fromJSVal argVal
+        case (mKind, mArg) of
+          (Just kindTxt, Just argTxt) ->
+            case decodeGestureEvent kindTxt argTxt >>= resolveGesture cfg of
               Just act -> sink (toAction act)
               Nothing -> pure ()
           _ -> pure ()
-      void $ bridge # "addSwipeListener" $ [cb]
+      void
+        $ bridge # "addGestureListener"
+        $ (hasDoubleTapBinding cfg, hasDoubleClickBinding cfg, cb)
       pure (bridge, cb)
 
     release (bridge, cb) = do
-      void $ bridge # "removeSwipeListener" $ [cb]
+      void $ bridge # "removeGestureListener" $ [cb]
       freeFunction (Function cb)
 
 -- | Miso 'Sub' reporting browser viewport resize events.

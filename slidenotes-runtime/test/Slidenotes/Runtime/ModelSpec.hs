@@ -21,6 +21,7 @@ import Slidenotes.Core.Manifest
 import Slidenotes.Core.Types
   ( ClickIndex (..)
   , ShortcutAction (..)
+  , ShortcutConfig (..)
   , SlideIndex (..)
   , StepDirection (..)
   , defaultDeckConfig
@@ -84,13 +85,51 @@ test_runtime_model =
         let (lw, lh, scale) = computeStageScale defaultDeckConfig vw vh
         assert $ P.le .$ ("scaledW", lw * scale) .$ ("vw", vw + 1e-6)
         assert $ P.le .$ ("scaledH", lh * scale) .$ ("vh", vh + 1e-6)
-    , testCase "resolves default shortcuts including Space and Shift+d" $ do
+    , testCase "resolves default keyboard shortcuts, Home/End, PageUp/PageDown, L, and P" $ do
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "ArrowRight")
+          @?= Just ActNextStep
         resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False " ")
           @?= Just ActNextStep
-        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False True "D")
-          @?= Just ActClearInk
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "ArrowLeft")
+          @?= Just ActPrevStep
         resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "ArrowUp")
-          @?= Just ActPeekPrevSlide
+          @?= Just ActSlideStart
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "PageUp")
+          @?= Just ActSlideStart
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "ArrowDown")
+          @?= Just ActSlideEnd
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "PageDown")
+          @?= Just ActSlideEnd
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "Home")
+          @?= Just ActFirstSlide
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "End")
+          @?= Just ActLastSlide
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "l")
+          @?= Just ActToggleLaser
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "p")
+          @?= Just ActToggleInk
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False True "P")
+          @?= Just ActClearInk
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "s")
+          @?= Just ActOpenPresenter
+    , testCase "slideStart, slideEnd, firstSlide, lastSlide, and laser/pen toggles behave accurately" $ do
+        let m = mkManifest [3, 2, 4]
+            st0 = initialRuntimeState m ModeNormal
+        st0.laserActive @?= False
+        st0.inkActive @?= False
+        let stLaser = applyShortcutAction ActToggleLaser st0
+            stPen = applyShortcutAction ActToggleInk st0
+        stLaser.laserActive @?= True
+        stPen.inkActive @?= True
+        let stMid = jumpTo (SlideIndex 1) (ClickIndex 1) st0
+            stStart = applyShortcutAction ActSlideStart stMid
+            stEnd = applyShortcutAction ActSlideEnd stMid
+            stFirst = applyShortcutAction ActFirstSlide stMid
+            stLast = applyShortcutAction ActLastSlide stMid
+        (stStart.slide, stStart.click, stStart.direction) @?= (SlideIndex 1, ClickIndex 0, StepJump)
+        (stEnd.slide, stEnd.click, stEnd.direction) @?= (SlideIndex 1, ClickIndex 2, StepJump)
+        (stFirst.slide, stFirst.click, stFirst.direction) @?= (SlideIndex 0, ClickIndex 0, StepJump)
+        (stLast.slide, stLast.click, stLast.direction) @?= (SlideIndex 2, ClickIndex 0, StepJump)
     , testCase "parses ?print query modes and #slide/#s=3&c=2 hashes" $ do
         parseQueryAndHash "?print" ""
           @?= (ModePrint PrintFinal, Nothing, Nothing)
@@ -103,11 +142,37 @@ test_runtime_model =
         parseHighlightStepLines "all|2-3,5|7" 1 @?= Just (Set.fromList [2, 3, 5])
         parseHighlightStepLines "all|2-3,5|7" 2 @?= Just (Set.fromList [7])
         assertBool "clamps out-of-range step" (parseHighlightStepLines "all|2" 9 == Just (Set.singleton 2))
-    , testCase "resolveSwipeAction maps 4-way swipes and ignores short jitter" $ do
-        resolveSwipeAction (-80) 10 @?= Just ActNextStep
-        resolveSwipeAction 80 (-12) @?= Just ActPrevStep
-        resolveSwipeAction 8 (-75) @?= Just ActNextStep
-        resolveSwipeAction (-6) 75 @?= Just ActPrevStep
-        resolveSwipeAction 20 (-30) @?= Nothing
-        resolveSwipeAction 0 0 @?= Nothing
+    , testCase "default swipe, tap, click, and configurable double-tap gestures resolve cleanly" $ do
+        -- Default 4-way swipes
+        resolveSwipeAction defaultShortcutConfig 80 10 @?= Just ActNextStep
+        resolveSwipeAction defaultShortcutConfig (-80) 10 @?= Just ActPrevStep
+        resolveSwipeAction defaultShortcutConfig 8 (-75) @?= Just ActSlideStart
+        resolveSwipeAction defaultShortcutConfig (-6) 75 @?= Just ActSlideEnd
+        resolveSwipeAction defaultShortcutConfig 20 (-30) @?= Nothing
+        -- Default taps & clicks (center -> next, left -> prev)
+        (decodeGestureEvent "tap" "0.5" >>= resolveGesture defaultShortcutConfig)
+          @?= Just ActNextStep
+        (decodeGestureEvent "click" "0.5" >>= resolveGesture defaultShortcutConfig)
+          @?= Just ActNextStep
+        (decodeGestureEvent "tap" "0.1" >>= resolveGesture defaultShortcutConfig)
+          @?= Just ActPrevStep
+        (decodeGestureEvent "click" "0.15" >>= resolveGesture defaultShortcutConfig)
+          @?= Just ActPrevStep
+        -- Zero-latency default when double-tap/double-click unbound
+        hasDoubleTapBinding defaultShortcutConfig @?= False
+        hasDoubleClickBinding defaultShortcutConfig @?= False
+        -- Custom double-tap & generic fallback binding
+        let customCfg =
+              defaultShortcutConfig
+                { bindings =
+                    Map.insert
+                      ActToggleOverview
+                      ["o", "DoubleTap"]
+                      defaultShortcutConfig.bindings
+                }
+        hasDoubleTapBinding customCfg @?= True
+        (decodeGestureEvent "doubletap" "0.5" >>= resolveGesture customCfg)
+          @?= Just ActToggleOverview
+        (decodeGestureEvent "doubletap" "0.9" >>= resolveGesture customCfg)
+          @?= Just ActToggleOverview
     ]

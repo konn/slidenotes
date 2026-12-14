@@ -34,17 +34,29 @@ lan_remote = true
 port = 3030
 
 [shortcuts]
-repeat_initial_ms = 220
-repeat_interval_ms = 75
+repeat_initial_ms = 260
+repeat_interval_ms = 60
 
 [shortcuts.bindings]
-next = ["ArrowRight", "Space", "PageDown", "j", "l"]
-prev = ["ArrowLeft", "PageUp", "k", "h"]
-overview = ["o"]
-presenter = ["p"]
-laser = ["L"]
-ink = ["d"]
-clear_ink = ["Shift+d"]
+# Bind keyboard combos and pointer/touch gestures uniformly:
+# - Taps / clicks (left <25%, center 25%..75%, right >75%):
+#   TapLeft, TapCenter, TapRight, Tap,
+#   DoubleTapLeft, DoubleTapCenter, DoubleTapRight, DoubleTap,
+#   ClickLeft, ClickCenter, ClickRight, Click,
+#   DoubleClickLeft, DoubleClickCenter, DoubleClickRight, DoubleClick
+# - 4-way touch swipes: SwipeRight, SwipeLeft, SwipeUp, SwipeDown
+next_step       = ["ArrowRight", "Space", "TapCenter", "ClickCenter", "SwipeRight"]
+prev_step       = ["ArrowLeft", "TapLeft", "ClickLeft", "SwipeLeft"]
+slide_start     = ["ArrowUp", "PageUp", "SwipeUp"]
+slide_end       = ["ArrowDown", "PageDown", "SwipeDown"]
+first_slide     = ["Home"]
+last_slide      = ["End"]
+toggle_laser    = ["l"]
+toggle_ink      = ["p"]
+clear_ink       = ["Shift+p", "Shift+d"]
+toggle_overview = ["o"]
+open_presenter  = ["s"]
+# Optional actions (unbound by default): peek_prev_slide, skip_or_return
 ```
 
 ## 2. Per-Slide Frontmatter

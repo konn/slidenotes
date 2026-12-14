@@ -2,7 +2,7 @@
 // invoked from Haskell (Miso 1.15) via Slidenotes.Runtime.Bridge.
 
 const keyHandlers = new Map();
-const swipeHandlers = new Map();
+const gestureHandlers = new Map();
 const resizeHandlers = new Map();
 const syncHandlers = new Set();
 const widgetEventHandlers = new Set();
@@ -132,10 +132,15 @@ function attachPointerTools() {
 
   frame.addEventListener("pointerdown", (ev) => {
     if (!inkEnabled) return;
+    ev.preventDefault();
     drawing = true;
     const pt = getLogical(ev);
     currentPoints = [{ x: pt.x, y: pt.y }];
-    frame.setPointerCapture(ev.pointerId);
+    try {
+      frame.setPointerCapture(ev.pointerId);
+    } catch (_e) {
+      // ignore synthetic pointers without active capture
+    }
   });
 
   frame.addEventListener("pointerup", () => {
@@ -527,6 +532,36 @@ function ensureWidgetEventDelegation() {
   });
 }
 
+function measureViewportBox() {
+  const inner = document.querySelector(".sn-viewport-inner");
+  if (inner) {
+    const r = inner.getBoundingClientRect();
+    if (r.width > 1 && r.height > 1) {
+      return { w: r.width, h: r.height };
+    }
+  }
+  const vp = document.querySelector(".sn-viewport");
+  if (vp) {
+    const cs = window.getComputedStyle(vp);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const r = vp.getBoundingClientRect();
+    const w = Math.max(1, r.width - padX);
+    const h = Math.max(1, r.height - padY);
+    if (w > 1 && h > 1) {
+      return { w, h };
+    }
+  }
+  const vv = window.visualViewport;
+  if (vv && (!vv.scale || Math.abs(vv.scale - 1) < 0.02)) {
+    return { w: Math.max(1, vv.width), h: Math.max(1, vv.height) };
+  }
+  return {
+    w: Math.max(1, document.documentElement.clientWidth || window.innerWidth || 1024),
+    h: Math.max(1, document.documentElement.clientHeight || window.innerHeight || 576),
+  };
+}
+
 export function installSnBridge() {
   let lastPrintPage = null;
 
@@ -534,6 +569,14 @@ export function installSnBridge() {
     readManifestText() {
       const el = document.getElementById("sn-manifest");
       return el ? el.textContent || "" : null;
+    },
+
+    readViewportWidth() {
+      return measureViewportBox().w;
+    },
+
+    readViewportHeight() {
+      return measureViewportBox().h;
     },
 
     swapSlide(slideIdx, clickIdx, dir, transitionName, macrosJson) {
@@ -774,17 +817,60 @@ export function installSnBridge() {
       keyHandlers.delete(cb);
     },
 
-    addSwipeListener(cb) {
+    addGestureListener(waitDoubleTap, waitDoubleClick, cb) {
+      const DOUBLE_MS = 280;
+      const DOUBLE_DIST = 36;
+      const TAP_MAX_MOVE = 14;
+      const TAP_MAX_MS = 400;
+      const SWIPE_MIN_DIST = 42;
+      const SWIPE_MAX_MS = 900;
+      const GHOST_CLICK_MS = 700;
+
       let activeTouch = null;
+      let lastTouchAt = -1e9;
+      let lastTap = null;
+      let pendingTapTimer = null;
+
+      let mouseDownPos = null;
+      let lastClick = null;
+      let pendingClickTimer = null;
+
       const shouldIgnoreTarget = (target) => {
         if (!target || typeof target.closest !== "function") return false;
         return Boolean(
           target.closest(
-            "[data-sn-canvas], .sn-overview, .sn-hud, .sn-presenter-notes, input, textarea, select, button, a, [contenteditable='true']"
+            "[data-sn-canvas], [data-sn-action], .sn-overview, .sn-hud, .sn-presenter-notes, .sn-presenter-controls, input, textarea, select, button, a, label, [contenteditable='true']"
           )
         );
       };
+
+      const normX = (clientX) => {
+        const inner = document.querySelector(".sn-viewport-inner");
+        if (inner) {
+          const r = inner.getBoundingClientRect();
+          if (r.width > 1) {
+            return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+          }
+        }
+        return Math.max(0, Math.min(1, clientX / Math.max(1, window.innerWidth)));
+      };
+
+      const clearPendingTap = () => {
+        if (pendingTapTimer !== null) {
+          clearTimeout(pendingTapTimer);
+          pendingTapTimer = null;
+        }
+      };
+
+      const clearPendingClick = () => {
+        if (pendingClickTimer !== null) {
+          clearTimeout(pendingClickTimer);
+          pendingClickTimer = null;
+        }
+      };
+
       const onTouchStart = (ev) => {
+        lastTouchAt = performance.now();
         if (inkEnabled || activeWidgetDrag || !ev.touches || ev.touches.length !== 1) {
           activeTouch = null;
           return;
@@ -798,17 +884,29 @@ export function installSnBridge() {
           id: t.identifier,
           x0: t.clientX,
           y0: t.clientY,
+          maxDist: 0,
           at: performance.now(),
           cancelled: false,
         };
       };
+
       const onTouchMove = (ev) => {
         if (!activeTouch) return;
         if (!ev.touches || ev.touches.length > 1 || inkEnabled || activeWidgetDrag) {
           activeTouch.cancelled = true;
+          return;
+        }
+        for (const t of ev.touches) {
+          if (t.identifier === activeTouch.id) {
+            const d = Math.hypot(t.clientX - activeTouch.x0, t.clientY - activeTouch.y0);
+            if (d > activeTouch.maxDist) activeTouch.maxDist = d;
+            break;
+          }
         }
       };
+
       const onTouchEnd = (ev) => {
+        lastTouchAt = performance.now();
         if (!activeTouch || !ev.changedTouches) return;
         const st = activeTouch;
         let ended = null;
@@ -821,48 +919,210 @@ export function installSnBridge() {
         if (!ended) return;
         activeTouch = null;
         if (st.cancelled || inkEnabled || activeWidgetDrag) return;
-        if (performance.now() - st.at > 900) return;
+        const now = performance.now();
+        const elapsed = now - st.at;
         const dx = ended.clientX - st.x0;
         const dy = ended.clientY - st.y0;
-        if (Math.max(Math.abs(dx), Math.abs(dy)) >= 42) {
-          cb(dx, dy);
+        const axisDist = Math.max(Math.abs(dx), Math.abs(dy));
+
+        if (elapsed <= SWIPE_MAX_MS && axisDist >= SWIPE_MIN_DIST) {
+          clearPendingTap();
+          lastTap = null;
+          cb("swipe", `${dx},${dy}`);
+          return;
+        }
+
+        if (elapsed <= TAP_MAX_MS && st.maxDist <= TAP_MAX_MOVE && axisDist <= TAP_MAX_MOVE) {
+          const nx = normX(ended.clientX);
+          const isDouble =
+            lastTap &&
+            now - lastTap.at <= DOUBLE_MS &&
+            Math.hypot(ended.clientX - lastTap.x, ended.clientY - lastTap.y) <= DOUBLE_DIST;
+          if (isDouble) {
+            clearPendingTap();
+            lastTap = null;
+            cb("doubletap", `${nx}`);
+            return;
+          }
+          if (waitDoubleTap) {
+            lastTap = { x: ended.clientX, y: ended.clientY, at: now };
+            clearPendingTap();
+            pendingTapTimer = setTimeout(() => {
+              pendingTapTimer = null;
+              lastTap = null;
+              cb("tap", `${nx}`);
+            }, DOUBLE_MS);
+          } else {
+            cb("tap", `${nx}`);
+          }
         }
       };
+
       const onTouchCancel = () => {
         activeTouch = null;
       };
+
+      const onMouseDown = (ev) => {
+        if (ev.button !== 0 || inkEnabled || activeWidgetDrag || shouldIgnoreTarget(ev.target)) {
+          mouseDownPos = null;
+          return;
+        }
+        mouseDownPos = { x: ev.clientX, y: ev.clientY };
+      };
+
+      const onClick = (ev) => {
+        const now = performance.now();
+        if (now - lastTouchAt < GHOST_CLICK_MS) return;
+        if (ev.button !== 0 || inkEnabled || activeWidgetDrag || shouldIgnoreTarget(ev.target)) {
+          return;
+        }
+        if (
+          mouseDownPos &&
+          Math.hypot(ev.clientX - mouseDownPos.x, ev.clientY - mouseDownPos.y) > 10
+        ) {
+          return;
+        }
+        const sel = window.getSelection ? window.getSelection() : null;
+        if (sel && sel.toString().length > 0) return;
+
+        const nx = normX(ev.clientX);
+        const isDouble =
+          lastClick &&
+          now - lastClick.at <= DOUBLE_MS &&
+          Math.hypot(ev.clientX - lastClick.x, ev.clientY - lastClick.y) <= DOUBLE_DIST;
+        if (isDouble) {
+          clearPendingClick();
+          lastClick = null;
+          cb("doubleclick", `${nx}`);
+          return;
+        }
+        if (waitDoubleClick) {
+          lastClick = { x: ev.clientX, y: ev.clientY, at: now };
+          clearPendingClick();
+          pendingClickTimer = setTimeout(() => {
+            pendingClickTimer = null;
+            lastClick = null;
+            cb("click", `${nx}`);
+          }, DOUBLE_MS);
+        } else {
+          cb("click", `${nx}`);
+        }
+      };
+
       window.addEventListener("touchstart", onTouchStart, { passive: true });
       window.addEventListener("touchmove", onTouchMove, { passive: true });
       window.addEventListener("touchend", onTouchEnd, { passive: true });
       window.addEventListener("touchcancel", onTouchCancel, { passive: true });
-      swipeHandlers.set(cb, {
+      window.addEventListener("mousedown", onMouseDown);
+      window.addEventListener("click", onClick);
+      gestureHandlers.set(cb, {
         onTouchStart,
         onTouchMove,
         onTouchEnd,
         onTouchCancel,
+        onMouseDown,
+        onClick,
+        clearPendingTap,
+        clearPendingClick,
       });
     },
 
-    removeSwipeListener(cb) {
-      const rec = swipeHandlers.get(cb);
+    removeGestureListener(cb) {
+      const rec = gestureHandlers.get(cb);
       if (!rec) return;
+      rec.clearPendingTap();
+      rec.clearPendingClick();
       window.removeEventListener("touchstart", rec.onTouchStart);
       window.removeEventListener("touchmove", rec.onTouchMove);
       window.removeEventListener("touchend", rec.onTouchEnd);
       window.removeEventListener("touchcancel", rec.onTouchCancel);
-      swipeHandlers.delete(cb);
+      window.removeEventListener("mousedown", rec.onMouseDown);
+      window.removeEventListener("click", rec.onClick);
+      gestureHandlers.delete(cb);
     },
 
     addResizeListener(cb) {
-      const onResize = () => cb(window.innerWidth, window.innerHeight);
-      window.addEventListener("resize", onResize);
-      resizeHandlers.set(cb, onResize);
+      let lastW = 0;
+      let lastH = 0;
+      let rafPending = null;
+      const timers = [];
+
+      let ro = null;
+      let observedInner = null;
+      const ensureInnerObserved = () => {
+        if (!ro) return;
+        const inner = document.querySelector(".sn-viewport-inner");
+        if (inner && inner !== observedInner) {
+          if (observedInner) ro.unobserve(observedInner);
+          ro.observe(inner);
+          observedInner = inner;
+        }
+      };
+
+      const report = () => {
+        rafPending = null;
+        ensureInnerObserved();
+        const box = measureViewportBox();
+        if (Math.abs(box.w - lastW) > 0.5 || Math.abs(box.h - lastH) > 0.5) {
+          lastW = box.w;
+          lastH = box.h;
+          cb(box.w, box.h);
+        }
+      };
+
+      const schedule = () => {
+        if (rafPending !== null) return;
+        rafPending = requestAnimationFrame(report);
+      };
+
+      const onOrientation = () => {
+        schedule();
+        timers.push(setTimeout(schedule, 150));
+        timers.push(setTimeout(schedule, 380));
+      };
+
+      const onVisualViewportResize = () => {
+        const vv = window.visualViewport;
+        if (vv && vv.scale && Math.abs(vv.scale - 1) > 0.02) return;
+        schedule();
+      };
+
+      window.addEventListener("resize", schedule);
+      window.addEventListener("orientationchange", onOrientation);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", onVisualViewportResize);
+      }
+
+      if (typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(schedule);
+        ro.observe(document.documentElement);
+      }
+
+      // Report initial mounted .sn-viewport-inner box once layout settles
+      schedule();
+
+      resizeHandlers.set(cb, {
+        schedule,
+        onOrientation,
+        onVisualViewportResize,
+        ro,
+        cleanup() {
+          if (rafPending !== null) cancelAnimationFrame(rafPending);
+          for (const t of timers) clearTimeout(t);
+          if (ro) ro.disconnect();
+        },
+      });
     },
 
     removeResizeListener(cb) {
-      const fn = resizeHandlers.get(cb);
-      if (!fn) return;
-      window.removeEventListener("resize", fn);
+      const rec = resizeHandlers.get(cb);
+      if (!rec) return;
+      rec.cleanup();
+      window.removeEventListener("resize", rec.schedule);
+      window.removeEventListener("orientationchange", rec.onOrientation);
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener("resize", rec.onVisualViewportResize);
+      }
       resizeHandlers.delete(cb);
     },
 

@@ -43,9 +43,9 @@ import Slidenotes.Runtime.Bridge
   , renderAllPrintSlides
   , sendSyncMessage
   , setToolFlags
+  , subscribeGestures
   , subscribeKeyboard
   , subscribeResize
-  , subscribeSwipe
   , subscribeSyncTransport
   , subscribeWidgetEvents
   , syncSlideDom
@@ -83,7 +83,7 @@ slidenotesApp pool registry manifest mode initState =
           ModePrint _ -> []
           _ ->
             [ subscribeKeyboard manifest.config.shortcuts MsgShortcut
-            , subscribeSwipe MsgShortcut
+            , subscribeGestures manifest.config.shortcuts MsgShortcut
             , subscribeResize MsgResize
             , subscribeSyncTransport MsgSync
             , subscribeWidgetEvents MsgWidgetEvent
@@ -358,21 +358,24 @@ viewNormalStage st mOverlay =
           <> fmtPx lw
           <> ";height:"
           <> fmtPx lh
-          <> ";transform:scale("
+          <> ";transform:translate(-50%,-50%) scale("
           <> fmtNum scale
           <> ");"
       hudText = formatHudCounter st
    in H.div_
         [HP.class_ "sn-viewport"]
         ( [ H.div_
-              [ HP.id_ "sn-canvas-frame"
-              , HP.class_ "sn-canvas-frame"
-              , styleInline_ (ms stageStyle)
-              ]
-              [ H.div_ [HP.id_ "sn-slide-host", HP.class_ "sn-slide-host"] []
-              , H.div_ [HP.id_ "sn-overlay-host", HP.class_ "sn-overlay-host"] []
-              , H.div_ [HP.id_ "sn-ink-layer", HP.class_ "sn-ink-layer"] []
-              , H.div_ [HP.id_ "sn-laser-dot", HP.class_ "sn-laser-dot"] []
+              [HP.class_ "sn-viewport-inner"]
+              [ H.div_
+                  [ HP.id_ "sn-canvas-frame"
+                  , HP.class_ "sn-canvas-frame"
+                  , styleInline_ (ms stageStyle)
+                  ]
+                  [ H.div_ [HP.id_ "sn-slide-host", HP.class_ "sn-slide-host"] []
+                  , H.div_ [HP.id_ "sn-overlay-host", HP.class_ "sn-overlay-host"] []
+                  , H.div_ [HP.id_ "sn-ink-layer", HP.class_ "sn-ink-layer"] []
+                  , H.div_ [HP.id_ "sn-laser-dot", HP.class_ "sn-laser-dot"] []
+                  ]
               ]
           , H.div_
               [HP.class_ "sn-hud"]
@@ -402,13 +405,13 @@ viewNormalStage st mOverlay =
                   [text "●"]
               , H.button_
                   [ HP.class_ (if st.inkActive then "sn-hud-btn sn-active" else "sn-hud-btn")
-                  , HP.title_ "Draw ink (d)"
+                  , HP.title_ "Draw pen (p)"
                   , HE.onClick (MsgShortcut ActToggleInk)
                   ]
                   [text "✎"]
               , H.button_
                   [ HP.class_ "sn-hud-btn"
-                  , HP.title_ "Presenter view (p)"
+                  , HP.title_ "Presenter view (s)"
                   , HE.onClick (MsgShortcut ActOpenPresenter)
                   ]
                   [text "⊞"]
@@ -429,7 +432,7 @@ viewPresenter st =
           <> fmtPx lw
           <> ";height:"
           <> fmtPx lh
-          <> ";transform:scale("
+          <> ";transform:translate(-50%,-50%) scale("
           <> fmtNum scale
           <> ");"
    in H.div_
@@ -467,7 +470,7 @@ viewPresenter st =
                     [ HP.class_ (if st.inkActive then "sn-active" else "")
                     , HE.onClick (MsgShortcut ActToggleInk)
                     ]
-                    [text "Ink (d)"]
+                    [text "Pen (p)"]
                 , H.button_ [HE.onClick (MsgShortcut ActClearInk)] [text "Clear Ink"]
                 ]
             , H.div_ [HP.id_ "sn-presenter-notes", HP.class_ "sn-presenter-notes"] []

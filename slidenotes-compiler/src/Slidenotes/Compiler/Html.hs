@@ -44,7 +44,8 @@ deckDocument deck =
           H.meta ! A.charset "utf-8"
           H.meta
             ! A.name "viewport"
-            ! A.content "width=device-width, initial-scale=1"
+            ! A.content
+              "width=device-width, initial-scale=1, viewport-fit=cover"
           H.title (H.toHtml cfg.title)
           H.link ! A.rel "stylesheet" ! A.href "base.css"
           H.link ! A.rel "stylesheet" ! A.href "theme.css"

@@ -463,15 +463,21 @@ repeat_initial_ms = 260       # fast hold-to-repeat
 repeat_interval_ms = 60
 
 [shortcuts.bindings]
-next_step       = ["ArrowRight", "Space", "PageDown"]
-prev_step       = ["ArrowLeft", "PageUp"]
-peek_prev_slide = ["ArrowUp"]     # jump to prev slide's end & push breadcrumb stack
-skip_or_return  = ["ArrowDown"]   # jump to current slide's end, or pop breadcrumb stack
+# Supports keyboard combos, taps (TapLeft/TapCenter/TapRight/Tap),
+# double-taps (DoubleTap*), clicks (Click*), double-clicks (DoubleClick*),
+# and 4-way swipes (SwipeRight/SwipeLeft/SwipeUp/SwipeDown).
+next_step       = ["ArrowRight", "Space", "TapCenter", "ClickCenter", "SwipeRight"]
+prev_step       = ["ArrowLeft", "TapLeft", "ClickLeft", "SwipeLeft"]
+slide_start     = ["ArrowUp", "PageUp", "SwipeUp"]
+slide_end       = ["ArrowDown", "PageDown", "SwipeDown"]
+first_slide     = ["Home"]
+last_slide      = ["End"]
 toggle_laser    = ["l"]
-toggle_ink      = ["d"]
-clear_ink       = ["Shift+d"]
+toggle_ink      = ["p"]
+clear_ink       = ["Shift+p", "Shift+d"]
 toggle_overview = ["o"]
-open_presenter  = ["p"]
+open_presenter  = ["s"]
+# Optional breadcrumb actions: peek_prev_slide, skip_or_return
 ```
 
 ### Styling & Sli.dev Theme Reuse

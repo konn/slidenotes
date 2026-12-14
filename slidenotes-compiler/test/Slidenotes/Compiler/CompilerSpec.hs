@@ -5,6 +5,7 @@ where
 
 import Data.ByteString.Lazy qualified as BSL
 import Data.Either (isLeft)
+import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Text.IO qualified as TIO
@@ -63,6 +64,10 @@ test_compiler =
                 , "[shortcuts]"
                 , "repeat_initial_ms = 200"
                 , "repeat_interval_ms = 50"
+                , ""
+                , "[shortcuts.bindings]"
+                , "toggle_overview = [\"o\", \"DoubleTapCenter\"]"
+                , "prev_step = [\"ArrowLeft\", \"SwipeRight\"]"
                 ]
         case parseTomlConfig toml of
           Left err -> assertFailure (T.unpack err)
@@ -77,6 +82,17 @@ test_compiler =
             cfg.markdown.extensions @?= ["+emoji", "-smart"]
             cfg.shortcuts.repeatInitialMs @?= 200
             cfg.shortcuts.repeatIntervalMs @?= 50
+            Map.lookup ActToggleOverview cfg.shortcuts.bindings
+              @?= Just ["o", "DoubleTapCenter"]
+            Map.lookup ActPrevStep cfg.shortcuts.bindings
+              @?= Just ["ArrowLeft", "SwipeRight"]
+            assertBool
+              "reassigned SwipeRight pruned from default next_step"
+              ( not
+                  ( "SwipeRight"
+                      `elem` Map.findWithDefault [] ActNextStep cfg.shortcuts.bindings
+                  )
+              )
     , testCase "resolves configurable Pandoc extensions and rejects unknown names" $ do
         assertBool "valid extensions accepted" (either (const False) (const True) (resolveExtensions ["+emoji", "-smart"]))
         assertBool "invalid extension rejected" (isLeft (resolveExtensions ["+definitely_not_a_pandoc_ext"]))

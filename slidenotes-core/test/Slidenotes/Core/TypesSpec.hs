@@ -109,4 +109,28 @@ test_types =
     , testCase "parseSlideTransition normalizes Slidev view-transition alias" $ do
         parseSlideTransition "view-transition" @?= TransitionMagicMove
         T.unpack (renderSlideTransition TransitionMagicMove) @?= "magic-move"
+    , testCase "ShortcutAction round-trips and normalizes pen aliases & gesture triggers" $ do
+        let acts =
+              [ ActNextStep
+              , ActPrevStep
+              , ActSlideStart
+              , ActSlideEnd
+              , ActFirstSlide
+              , ActLastSlide
+              , ActPeekPrevSlide
+              , ActSkipOrReturn
+              , ActToggleLaser
+              , ActToggleInk
+              , ActClearInk
+              , ActToggleOverview
+              , ActOpenPresenter
+              ]
+        mapM_ (\a -> parseShortcutAction (renderShortcutAction a) @?= a) acts
+        parseShortcutAction "toggle_pen" @?= ActToggleInk
+        parseShortcutAction "clear_pen" @?= ActClearInk
+        normalizeInputTrigger "PageDn" @?= "pagedown"
+        normalizeInputTrigger "swipe-right" @?= "swiperight"
+        normalizeInputTrigger "double_tap_center" @?= "doubletapcenter"
+        normalizeInputTrigger "Shift+P" @?= "shift+p"
+        normalizeInputTrigger "+" @?= "+"
     ]

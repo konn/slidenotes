@@ -4,12 +4,19 @@ module Slidenotes.Runtime.Model
   ( PrintMode (..)
   , ViewMode (..)
   , Breadcrumb (..)
+  , HorizontalZone (..)
+  , SwipeDirection (..)
+  , InputGesture (..)
   , RuntimeState (..)
   , initialRuntimeState
   , currentSlideMeta
   , currentSlideClicks
   , stepForward
   , stepBackward
+  , slideStart
+  , slideEnd
+  , firstSlide
+  , lastSlide
   , peekPrevSlide
   , skipOrReturn
   , jumpTo
@@ -18,13 +25,21 @@ module Slidenotes.Runtime.Model
   , setViewport
   , normalizeKeyCombo
   , resolveShortcut
+  , classifyHorizontalZone
+  , classifySwipe
+  , gestureTriggerCandidates
+  , resolveGesture
   , resolveSwipeAction
+  , decodeGestureEvent
+  , hasDoubleTapBinding
+  , hasDoubleClickBinding
   , computeStageScale
   , parseQueryAndHash
   , parseHighlightStepLines
   )
 where
 
+import Data.Foldable (asum)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
 import Data.Set (Set)
@@ -41,6 +56,7 @@ import Slidenotes.Core.Types
   , ShortcutConfig (..)
   , SlideIndex (..)
   , StepDirection (..)
+  , normalizeInputTrigger
   )
 
 -- | Print-mode expansion policy selected via @?print@ query parameters.
@@ -64,6 +80,30 @@ data Breadcrumb = Breadcrumb
   , click :: !ClickIndex
   }
   deriving (Show, Eq)
+
+-- | Horizontal viewport zone used to classify taps and clicks.
+data HorizontalZone
+  = ZoneLeft
+  | ZoneCenter
+  | ZoneRight
+  deriving (Show, Eq, Ord, Enum, Bounded)
+
+-- | Physical 4-way touch swipe direction.
+data SwipeDirection
+  = SwipeLeft
+  | SwipeRight
+  | SwipeUp
+  | SwipeDown
+  deriving (Show, Eq, Ord, Enum, Bounded)
+
+-- | Unified pointer\/touch gesture event dispatched through 'ShortcutConfig'.
+data InputGesture
+  = GestureSwipe !SwipeDirection
+  | GestureTap !HorizontalZone
+  | GestureDoubleTap !HorizontalZone
+  | GestureClick !HorizontalZone
+  | GestureDoubleClick !HorizontalZone
+  deriving (Show, Eq, Ord)
 
 -- | Complete Miso model owned exclusively by @slidenotes-runtime@.
 data RuntimeState = RuntimeState
@@ -150,6 +190,44 @@ stepBackward st
        in setNav prevIdx (ClickIndex prevClicks) StepBackward st.breadcrumbs st
   | otherwise = st
 
+-- | Jump to the initial state (click 0) of the current slide.
+slideStart :: RuntimeState -> RuntimeState
+slideStart st
+  | st.slideCount <= 0 = st
+  | otherwise =
+      setNav st.slide (ClickIndex 0) StepJump st.breadcrumbs st
+
+-- | Jump to the final state (all clicks revealed) of the current slide.
+slideEnd :: RuntimeState -> RuntimeState
+slideEnd st
+  | st.slideCount <= 0 = st
+  | otherwise =
+      setNav
+        st.slide
+        (ClickIndex (currentSlideClicks st))
+        StepJump
+        st.breadcrumbs
+        st
+
+-- | Jump to the first slide (slide 0, click 0).
+firstSlide :: RuntimeState -> RuntimeState
+firstSlide st
+  | st.slideCount <= 0 = st
+  | otherwise =
+      setNav (SlideIndex 0) (ClickIndex 0) StepJump st.breadcrumbs st
+
+-- | Jump to the last slide (click 0).
+lastSlide :: RuntimeState -> RuntimeState
+lastSlide st
+  | st.slideCount <= 0 = st
+  | otherwise =
+      setNav
+        (SlideIndex (st.slideCount - 1))
+        (ClickIndex 0)
+        StepJump
+        st.breadcrumbs
+        st
+
 -- | Push the current @(slide, click)@ onto the breadcrumb stack and jump back
 -- to the previous slide (fully revealed) for quick review (@↑@).
 peekPrevSlide :: RuntimeState -> RuntimeState
@@ -229,23 +307,101 @@ setViewport
       , slideCount
       }
 
+-- | Classify a normalized horizontal viewport coordinate @nx ∈ [0, 1]@ into
+-- left (@< 0.25@), center (@[0.25, 0.75]@), or right (@> 0.75@).
+classifyHorizontalZone :: Double -> HorizontalZone
+classifyHorizontalZone nx
+  | nx < 0.25 = ZoneLeft
+  | nx > 0.75 = ZoneRight
+  | otherwise = ZoneCenter
+
 -- | Classify a 2D touch swipe displacement @(dx, dy)@ (in CSS pixels) into a
--- presentation stepping action.
---
--- * Left swipe (@dx <= -42@) or up swipe (@dy <= -42@) advances ('ActNextStep').
--- * Right swipe (@dx >= 42@) or down swipe (@dy >= 42@) rewinds ('ActPrevStep').
--- * Dominant axis decides when diagonal; short gestures below 42px return 'Nothing'.
-resolveSwipeAction :: Double -> Double -> Maybe ShortcutAction
-resolveSwipeAction dx dy
+-- physical 4-way 'SwipeDirection'. Dominant axis wins; short gestures below
+-- 42px return 'Nothing'.
+classifySwipe :: Double -> Double -> Maybe SwipeDirection
+classifySwipe dx dy
   | max (abs dx) (abs dy) < 42 = Nothing
-  | abs dx >= abs dy = Just (if dx < 0 then ActNextStep else ActPrevStep)
-  | otherwise = Just (if dy < 0 then ActNextStep else ActPrevStep)
+  | abs dx >= abs dy = Just (if dx > 0 then SwipeRight else SwipeLeft)
+  | otherwise = Just (if dy < 0 then SwipeUp else SwipeDown)
+
+-- | Ordered trigger token candidates (most specific first, then generic fallback)
+-- for resolving an 'InputGesture' against 'ShortcutConfig'.
+gestureTriggerCandidates :: InputGesture -> [Text]
+gestureTriggerCandidates = \case
+  GestureSwipe SwipeRight -> ["SwipeRight"]
+  GestureSwipe SwipeLeft -> ["SwipeLeft"]
+  GestureSwipe SwipeUp -> ["SwipeUp"]
+  GestureSwipe SwipeDown -> ["SwipeDown"]
+  GestureTap ZoneLeft -> ["TapLeft", "Tap"]
+  GestureTap ZoneCenter -> ["TapCenter", "Tap"]
+  GestureTap ZoneRight -> ["TapRight", "Tap"]
+  GestureDoubleTap ZoneLeft -> ["DoubleTapLeft", "DoubleTap"]
+  GestureDoubleTap ZoneCenter -> ["DoubleTapCenter", "DoubleTap"]
+  GestureDoubleTap ZoneRight -> ["DoubleTapRight", "DoubleTap"]
+  GestureClick ZoneLeft -> ["ClickLeft", "Click"]
+  GestureClick ZoneCenter -> ["ClickCenter", "Click"]
+  GestureClick ZoneRight -> ["ClickRight", "Click"]
+  GestureDoubleClick ZoneLeft -> ["DoubleClickLeft", "DoubleClick"]
+  GestureDoubleClick ZoneCenter -> ["DoubleClickCenter", "DoubleClick"]
+  GestureDoubleClick ZoneRight -> ["DoubleClickRight", "DoubleClick"]
+
+-- | Resolve a classified 'InputGesture' against a 'ShortcutConfig'.
+resolveGesture :: ShortcutConfig -> InputGesture -> Maybe ShortcutAction
+resolveGesture cfg gesture =
+  asum (map (resolveShortcut cfg) (gestureTriggerCandidates gesture))
+
+-- | Classify a 2D touch swipe displacement @(dx, dy)@ and resolve it through
+-- 'ShortcutConfig'.
+resolveSwipeAction :: ShortcutConfig -> Double -> Double -> Maybe ShortcutAction
+resolveSwipeAction cfg dx dy =
+  classifySwipe dx dy >>= resolveGesture cfg . GestureSwipe
+
+-- | Decode a raw gesture payload @(kind, argText)@ emitted by @dom-bridge.mjs@.
+decodeGestureEvent :: Text -> Text -> Maybe InputGesture
+decodeGestureEvent rawKind rawArg =
+  case T.toLower (T.strip rawKind) of
+    "swipe" ->
+      case T.splitOn "," rawArg of
+        [dxTxt, dyTxt] -> do
+          dx <- readMaybe (T.unpack (T.strip dxTxt))
+          dy <- readMaybe (T.unpack (T.strip dyTxt))
+          GestureSwipe <$> classifySwipe dx dy
+        _ -> Nothing
+    "tap" -> GestureTap . classifyHorizontalZone <$> readMaybe (T.unpack rawArg)
+    "doubletap" ->
+      GestureDoubleTap . classifyHorizontalZone <$> readMaybe (T.unpack rawArg)
+    "click" ->
+      GestureClick . classifyHorizontalZone <$> readMaybe (T.unpack rawArg)
+    "doubleclick" ->
+      GestureDoubleClick . classifyHorizontalZone
+        <$> readMaybe (T.unpack rawArg)
+    _ -> Nothing
+
+-- | Whether any @DoubleTap*@ trigger is bound in 'ShortcutConfig' (used so
+-- single-tap fires with zero latency when double-tap is unbound).
+hasDoubleTapBinding :: ShortcutConfig -> Bool
+hasDoubleTapBinding cfg =
+  any
+    (T.isPrefixOf "doubletap" . normalizeInputTrigger)
+    (concat (Map.elems cfg.bindings))
+
+-- | Whether any @DoubleClick*@ trigger is bound in 'ShortcutConfig' (used so
+-- single-click fires with zero latency when double-click is unbound).
+hasDoubleClickBinding :: ShortcutConfig -> Bool
+hasDoubleClickBinding cfg =
+  any
+    (T.isPrefixOf "doubleclick" . normalizeInputTrigger)
+    (concat (Map.elems cfg.bindings))
 
 -- | Apply a resolved 'ShortcutAction' to the presentation state.
 applyShortcutAction :: ShortcutAction -> RuntimeState -> RuntimeState
 applyShortcutAction act st = case act of
   ActNextStep -> stepForward st
   ActPrevStep -> stepBackward st
+  ActSlideStart -> slideStart st
+  ActSlideEnd -> slideEnd st
+  ActFirstSlide -> firstSlide st
+  ActLastSlide -> lastSlide st
   ActPeekPrevSlide -> peekPrevSlide st
   ActSkipOrReturn -> skipOrReturn st
   ActToggleOverview -> toggleOverview st
@@ -401,11 +557,11 @@ normalizeKeyCombo ctrl alt meta shift rawKey =
         ]
    in T.intercalate "+" (mods <> [keyName])
 
--- | Resolve a canonical key combo string against a 'ShortcutConfig'.
+-- | Resolve a canonical key combo or gesture trigger string against a 'ShortcutConfig'.
 resolveShortcut :: ShortcutConfig -> Text -> Maybe ShortcutAction
 resolveShortcut cfg combo =
-  let target = T.toLower (T.strip combo)
-      matches (_, keys) = any (\k -> T.toLower (T.strip k) == target) keys
+  let target = normalizeInputTrigger combo
+      matches (_, keys) = any (\k -> normalizeInputTrigger k == target) keys
    in fst <$> listToMaybe (filter matches (Map.toList cfg.bindings))
 
 -- | Compute logical @(canvasWidth, canvasHeight, uniformScale)@ so the fixed
