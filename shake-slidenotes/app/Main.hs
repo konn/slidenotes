@@ -79,9 +79,10 @@ main = do
               [ "--project-file=cabal-wasm.project"
               , "--builddir=dist-wasm"
               , "list-bin"
+              , "-v0"
               , "exe:slidenotes-runtime"
               ]
-          let wasmSrc = trim rawPath
+          let wasmSrc = lastNonEmptyLine rawPath
               wasmOutDir = "_build" </> "wasm"
               wasmDst = wasmOutDir </> "slidenotes-runtime.wasm"
               jsffiDst = wasmOutDir </> "ghc_wasm_jsffi.js"
@@ -207,6 +208,12 @@ findWasmOptBin = do
 
 trim :: String -> String
 trim = T.unpack . T.strip . T.pack
+
+lastNonEmptyLine :: String -> String
+lastNonEmptyLine raw =
+  case reverse (filter (not . T.null) (map T.strip (T.lines (T.pack raw)))) of
+    (l : _) -> T.unpack l
+    [] -> ""
 
 runCmd :: String -> [String] -> Action ()
 runCmd prog args = cmd_ prog args

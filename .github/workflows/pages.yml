@@ -82,6 +82,13 @@ jobs:
         run: |
           cabal build -j4 exe:slidenotes exe:shake-slidenotes
 
+      - name: Save native Cabal store cache
+        if: steps.cache-cabal-store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cabal/store
+          key: pages-cabal-store-${{ runner.os }}-ghc-9.12.4-native-${{ hashFiles('cabal*.project', 'cabal.project.freeze', '*/*.cabal') }}
+
       - name: Build core Wasm runtime
         run: |
           cabal run -j4 exe:shake-slidenotes -- build-wasm
@@ -90,8 +97,8 @@ jobs:
         run: |
           CABAL_JOBS=4 bash examples/cdcl-sat-solvers/build-wasm.sh
 
-      - name: Save Cabal store cache
-        if: steps.cache-cabal-store.outputs.cache-hit != 'true'
+      - name: Save full Cabal store cache
+        if: always() && steps.cache-cabal-store.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cabal/store
