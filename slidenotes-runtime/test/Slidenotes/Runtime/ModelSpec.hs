@@ -103,4 +103,11 @@ test_runtime_model =
         parseHighlightStepLines "all|2-3,5|7" 1 @?= Just (Set.fromList [2, 3, 5])
         parseHighlightStepLines "all|2-3,5|7" 2 @?= Just (Set.fromList [7])
         assertBool "clamps out-of-range step" (parseHighlightStepLines "all|2" 9 == Just (Set.singleton 2))
+    , testCase "resolveSwipeAction maps 4-way swipes and ignores short jitter" $ do
+        resolveSwipeAction (-80) 10 @?= Just ActNextStep
+        resolveSwipeAction 80 (-12) @?= Just ActPrevStep
+        resolveSwipeAction 8 (-75) @?= Just ActNextStep
+        resolveSwipeAction (-6) 75 @?= Just ActPrevStep
+        resolveSwipeAction 20 (-30) @?= Nothing
+        resolveSwipeAction 0 0 @?= Nothing
     ]

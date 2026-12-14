@@ -2,6 +2,7 @@
 // invoked from Haskell (Miso 1.15) via Slidenotes.Runtime.Bridge.
 
 const keyHandlers = new Map();
+const swipeHandlers = new Map();
 const resizeHandlers = new Map();
 const syncHandlers = new Set();
 const widgetEventHandlers = new Set();
@@ -743,6 +744,85 @@ export function installSnBridge() {
       window.removeEventListener("keydown", rec.onKeyDown);
       window.removeEventListener("keyup", rec.onKeyUp);
       keyHandlers.delete(cb);
+    },
+
+    addSwipeListener(cb) {
+      let activeTouch = null;
+      const shouldIgnoreTarget = (target) => {
+        if (!target || typeof target.closest !== "function") return false;
+        return Boolean(
+          target.closest(
+            "[data-sn-canvas], .sn-overview, .sn-hud, .sn-presenter-notes, input, textarea, select, button, a, [contenteditable='true']"
+          )
+        );
+      };
+      const onTouchStart = (ev) => {
+        if (inkEnabled || activeWidgetDrag || !ev.touches || ev.touches.length !== 1) {
+          activeTouch = null;
+          return;
+        }
+        if (shouldIgnoreTarget(ev.target)) {
+          activeTouch = null;
+          return;
+        }
+        const t = ev.touches[0];
+        activeTouch = {
+          id: t.identifier,
+          x0: t.clientX,
+          y0: t.clientY,
+          at: performance.now(),
+          cancelled: false,
+        };
+      };
+      const onTouchMove = (ev) => {
+        if (!activeTouch) return;
+        if (!ev.touches || ev.touches.length > 1 || inkEnabled || activeWidgetDrag) {
+          activeTouch.cancelled = true;
+        }
+      };
+      const onTouchEnd = (ev) => {
+        if (!activeTouch || !ev.changedTouches) return;
+        const st = activeTouch;
+        let ended = null;
+        for (const t of ev.changedTouches) {
+          if (t.identifier === st.id) {
+            ended = t;
+            break;
+          }
+        }
+        if (!ended) return;
+        activeTouch = null;
+        if (st.cancelled || inkEnabled || activeWidgetDrag) return;
+        if (performance.now() - st.at > 900) return;
+        const dx = ended.clientX - st.x0;
+        const dy = ended.clientY - st.y0;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) >= 42) {
+          cb(dx, dy);
+        }
+      };
+      const onTouchCancel = () => {
+        activeTouch = null;
+      };
+      window.addEventListener("touchstart", onTouchStart, { passive: true });
+      window.addEventListener("touchmove", onTouchMove, { passive: true });
+      window.addEventListener("touchend", onTouchEnd, { passive: true });
+      window.addEventListener("touchcancel", onTouchCancel, { passive: true });
+      swipeHandlers.set(cb, {
+        onTouchStart,
+        onTouchMove,
+        onTouchEnd,
+        onTouchCancel,
+      });
+    },
+
+    removeSwipeListener(cb) {
+      const rec = swipeHandlers.get(cb);
+      if (!rec) return;
+      window.removeEventListener("touchstart", rec.onTouchStart);
+      window.removeEventListener("touchmove", rec.onTouchMove);
+      window.removeEventListener("touchend", rec.onTouchEnd);
+      window.removeEventListener("touchcancel", rec.onTouchCancel);
+      swipeHandlers.delete(cb);
     },
 
     addResizeListener(cb) {

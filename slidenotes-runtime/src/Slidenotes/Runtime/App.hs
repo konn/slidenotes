@@ -45,6 +45,7 @@ import Slidenotes.Runtime.Bridge
   , setToolFlags
   , subscribeKeyboard
   , subscribeResize
+  , subscribeSwipe
   , subscribeSyncTransport
   , subscribeWidgetEvents
   , syncSlideDom
@@ -82,6 +83,7 @@ slidenotesApp pool registry manifest mode initState =
           ModePrint _ -> []
           _ ->
             [ subscribeKeyboard manifest.config.shortcuts MsgShortcut
+            , subscribeSwipe MsgShortcut
             , subscribeResize MsgResize
             , subscribeSyncTransport MsgSync
             , subscribeWidgetEvents MsgWidgetEvent

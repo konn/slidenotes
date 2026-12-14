@@ -13,6 +13,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--sn-outer-bg, #0f172a);
   color: var(--sn-fg, #0f172a);
   font-family: var(--sn-font-sans, Inter, system-ui, sans-serif);
@@ -28,6 +29,8 @@ body {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pinch-zoom;
 }
 
 .sn-canvas-frame {
@@ -665,6 +668,7 @@ body {
   width: 100vw;
   height: 100vh;
   overflow-y: auto;
+  touch-action: pan-y;
   padding: 28px 36px;
   background: #0f172a;
   color: #f8fafc;

@@ -18,6 +18,7 @@ module Slidenotes.Runtime.Model
   , setViewport
   , normalizeKeyCombo
   , resolveShortcut
+  , resolveSwipeAction
   , computeStageScale
   , parseQueryAndHash
   , parseHighlightStepLines
@@ -227,6 +228,18 @@ setViewport
       , inkActive
       , slideCount
       }
+
+-- | Classify a 2D touch swipe displacement @(dx, dy)@ (in CSS pixels) into a
+-- presentation stepping action.
+--
+-- * Left swipe (@dx <= -42@) or up swipe (@dy <= -42@) advances ('ActNextStep').
+-- * Right swipe (@dx >= 42@) or down swipe (@dy >= 42@) rewinds ('ActPrevStep').
+-- * Dominant axis decides when diagonal; short gestures below 42px return 'Nothing'.
+resolveSwipeAction :: Double -> Double -> Maybe ShortcutAction
+resolveSwipeAction dx dy
+  | max (abs dx) (abs dy) < 42 = Nothing
+  | abs dx >= abs dy = Just (if dx < 0 then ActNextStep else ActPrevStep)
+  | otherwise = Just (if dy < 0 then ActNextStep else ActPrevStep)
 
 -- | Apply a resolved 'ShortcutAction' to the presentation state.
 applyShortcutAction :: ShortcutAction -> RuntimeState -> RuntimeState

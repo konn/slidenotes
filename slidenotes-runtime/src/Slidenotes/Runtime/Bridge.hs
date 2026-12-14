@@ -8,6 +8,7 @@ module Slidenotes.Runtime.Bridge
   , renderAllPrintSlides
   , syncUrlHash
   , subscribeKeyboard
+  , subscribeSwipe
   , subscribeResize
   , subscribeSyncTransport
   , subscribeWidgetEvents
@@ -72,6 +73,7 @@ import Slidenotes.Runtime.Model
   ( PrintMode (..)
   , normalizeKeyCombo
   , resolveShortcut
+  , resolveSwipeAction
   )
 import Slidenotes.Runtime.Overlay (MeasuredOverlay (..), buildOverlaySvg)
 import Slidenotes.Runtime.Widgets
@@ -387,6 +389,32 @@ subscribeWidgetEvents toAction sink _getModel =
 
     release (bridge, cb) = do
       void $ bridge # "removeWidgetEventListener" $ [cb]
+      freeFunction (Function cb)
+
+-- | Miso 'Sub' reporting 4-way mobile touch swipes (left/right/up/down) mapped
+-- via 'resolveSwipeAction' into stepping actions.
+-- SAFETY: The JS callback allocated by 'syncCallback2' is released by
+-- 'freeFunction' inside 'createSub'\'s bracket cleanup on unmount.
+subscribeSwipe :: (ShortcutAction -> action) -> Sub model action
+subscribeSwipe toAction sink _getModel =
+  createSub acquire release sink _getModel
+  where
+    acquire = do
+      bridge <- jsg "__snBridge"
+      cb <- syncCallback2 $ \dxVal dyVal -> do
+        mdx <- fromJSVal dxVal
+        mdy <- fromJSVal dyVal
+        case (mdx, mdy) of
+          (Just dx, Just dy) ->
+            case resolveSwipeAction dx dy of
+              Just act -> sink (toAction act)
+              Nothing -> pure ()
+          _ -> pure ()
+      void $ bridge # "addSwipeListener" $ [cb]
+      pure (bridge, cb)
+
+    release (bridge, cb) = do
+      void $ bridge # "removeSwipeListener" $ [cb]
       freeFunction (Function cb)
 
 -- | Miso 'Sub' reporting browser viewport resize events.
