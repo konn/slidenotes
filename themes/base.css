@@ -620,7 +620,7 @@ body {
   cursor: none !important;
 }
 
-/* Hide OS cursor during fullscreen, laser pointer, and pen drawing modes */
+/* Hide OS cursor in laser/pen modes and after pointer inactivity */
 .sn-hide-cursor .sn-viewport,
 .sn-hide-cursor .sn-viewport * {
   cursor: none !important;

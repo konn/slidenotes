@@ -22,6 +22,9 @@ let inkWidth = 3.5;
 let inkStrokesBySlide = new Map();
 let activeSlideForInk = 0;
 let fullscreenBound = false;
+const CURSOR_IDLE_MS = 2000;
+let cursorIdleHidden = false;
+let cursorIdleTimer = null;
 
 function isFullscreenActive() {
   return Boolean(
@@ -32,9 +35,36 @@ function isFullscreenActive() {
   );
 }
 
+function scheduleCursorIdleHide() {
+  if (cursorIdleTimer !== null) {
+    clearTimeout(cursorIdleTimer);
+    cursorIdleTimer = null;
+  }
+  if (laserEnabled || inkEnabled) {
+    cursorIdleHidden = false;
+    return;
+  }
+  cursorIdleTimer = setTimeout(() => {
+    cursorIdleTimer = null;
+    if (!laserEnabled && !inkEnabled) {
+      cursorIdleHidden = true;
+      syncCursorAndFullscreenState();
+    }
+  }, CURSOR_IDLE_MS);
+}
+
+function handlePointerActivityForCursor() {
+  if (laserEnabled || inkEnabled) return;
+  if (cursorIdleHidden) {
+    cursorIdleHidden = false;
+    syncCursorAndFullscreenState();
+  }
+  scheduleCursorIdleHide();
+}
+
 function syncCursorAndFullscreenState() {
   const fs = isFullscreenActive();
-  const hideCursor = fs || laserEnabled || inkEnabled;
+  const hideCursor = laserEnabled || inkEnabled || cursorIdleHidden;
   if (document.documentElement) {
     document.documentElement.classList.toggle("sn-fullscreen", fs);
     document.documentElement.classList.toggle("sn-hide-cursor", hideCursor);
@@ -53,8 +83,20 @@ function syncCursorAndFullscreenState() {
 function ensureFullscreenListeners() {
   if (fullscreenBound) return;
   fullscreenBound = true;
-  document.addEventListener("fullscreenchange", syncCursorAndFullscreenState);
-  document.addEventListener("webkitfullscreenchange", syncCursorAndFullscreenState);
+  const onFsChange = () => {
+    cursorIdleHidden = false;
+    syncCursorAndFullscreenState();
+    scheduleCursorIdleHide();
+  };
+  document.addEventListener("fullscreenchange", onFsChange);
+  document.addEventListener("webkitfullscreenchange", onFsChange);
+  window.addEventListener("pointermove", handlePointerActivityForCursor, {
+    passive: true,
+  });
+  window.addEventListener("pointerdown", handlePointerActivityForCursor, {
+    passive: true,
+  });
+  scheduleCursorIdleHide();
 }
 
 function broadcastSyncJson(jsonStr) {
@@ -149,6 +191,7 @@ function renderInkLayer(slideIdx) {
 }
 
 function attachPointerTools() {
+  ensureFullscreenListeners();
   const frame = document.getElementById("sn-canvas-frame");
   if (!frame || frame.dataset.snPointerBound === "1") return;
   frame.dataset.snPointerBound = "1";
@@ -1274,9 +1317,14 @@ export function installSnBridge() {
 
     setToolFlags(laserOn, inkOn) {
       ensureFullscreenListeners();
+      const wasHiddenByTool = laserEnabled || inkEnabled;
       laserEnabled = Boolean(laserOn);
       inkEnabled = Boolean(inkOn);
+      if (wasHiddenByTool && !laserEnabled && !inkEnabled) {
+        cursorIdleHidden = false;
+      }
       syncCursorAndFullscreenState();
+      scheduleCursorIdleHide();
     },
 
     applyRemoteLaser(active, nx, ny) {
