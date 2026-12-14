@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>slidenotes — Interactive Haskell + WebAssembly Slide Showcase</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+    <style>
+      :root {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --fg: #0f172a;
+        --muted: #475569;
+        --border: #e2e8f0;
+        --accent: #2563eb;
+        --accent-soft: rgba(37, 99, 235, 0.1);
+        --green: #16a34a;
+        --green-soft: rgba(22, 163, 74, 0.12);
+        --purple: #7c3aed;
+        --purple-soft: rgba(124, 58, 237, 0.12);
+        --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1120;
+          --surface: #111827;
+          --fg: #f8fafc;
+          --muted: #94a3b8;
+          --border: #1e293b;
+          --accent: #60a5fa;
+          --accent-soft: rgba(96, 165, 250, 0.14);
+          --green: #4ade80;
+          --green-soft: rgba(74, 222, 128, 0.14);
+          --purple: #a78bfa;
+          --purple-soft: rgba(167, 139, 250, 0.14);
+          --shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans JP",
+          sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+        line-height: 1.6;
+      }
+
+      .wrap {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 56px 24px 72px;
+      }
+
+      header {
+        text-align: center;
+        margin-bottom: 48px;
+      }
+
+      .logo {
+        height: 84px;
+        max-width: 100%;
+        margin-bottom: 18px;
+      }
+
+      .tagline {
+        max-width: 680px;
+        margin: 0 auto 22px;
+        font-size: 1.12rem;
+        color: var(--muted);
+      }
+
+      .header-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 12px;
+      }
+
+      .pill-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 16px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--fg);
+        text-decoration: none;
+        font-size: 0.92rem;
+        font-weight: 600;
+        transition: border-color 0.15s ease, transform 0.15s ease;
+      }
+
+      .pill-link:hover {
+        border-color: var(--accent);
+        transform: translateY(-1px);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+        gap: 24px;
+        margin-bottom: 40px;
+      }
+
+      .card {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 28px;
+        border-radius: 18px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        text-decoration: none;
+        color: inherit;
+        transition: border-color 0.18s ease, transform 0.18s ease;
+      }
+
+      .card:hover {
+        border-color: var(--accent);
+        transform: translateY(-3px);
+      }
+
+      .badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+
+      .badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        font-weight: 700;
+      }
+
+      .badge.blue {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .badge.green {
+        background: var(--green-soft);
+        color: var(--green);
+      }
+
+      .badge.purple {
+        background: var(--purple-soft);
+        color: var(--purple);
+      }
+
+      .card h2 {
+        margin: 0 0 10px;
+        font-size: 1.35rem;
+        line-height: 1.3;
+      }
+
+      .card p {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 0.96rem;
+      }
+
+      .card ul {
+        margin: 0 0 22px;
+        padding-left: 18px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .card li {
+        margin-bottom: 5px;
+      }
+
+      .cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 700;
+        color: var(--accent);
+        font-size: 0.96rem;
+      }
+
+      .keys {
+        padding: 22px 26px;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .keys h3 {
+        margin: 0 0 12px;
+        font-size: 1rem;
+      }
+
+      .key-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 22px;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+
+      kbd {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--fg);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.82rem;
+        font-weight: 600;
+      }
+
+      footer {
+        margin-top: 36px;
+        text-align: center;
+        font-size: 0.86rem;
+        color: var(--muted);
+      }
+
+      footer a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <header>
+        <picture>
+          <source
+            srcset="./assets/logo-dark.svg"
+            media="(prefers-color-scheme: dark)"
+          />
+          <img src="./assets/logo.svg" alt="slidenotes logo" class="logo" />
+        </picture>
+        <p class="tagline">
+          Markdown-first, FRP-extensible interactive presentations built with
+          <strong>Pandoc</strong>, <strong>Miso 1.15</strong>,
+          <strong>Dunai FRP</strong>, <strong>diagrams</strong>, and
+          <strong>GHC WebAssembly</strong> — running directly in your browser.
+        </p>
+        <div class="header-links">
+          <a class="pill-link" href="https://github.com/konn/slidenotes"
+            >GitHub Repository</a
+          >
+          <a
+            class="pill-link"
+            href="https://github.com/konn/slidenotes/blob/main/docs/DESIGN.md"
+            >Architecture &amp; Design</a
+          >
+          <a
+            class="pill-link"
+            href="https://github.com/konn/slidenotes/blob/main/skills/slidenotes/SKILL.md"
+            >Authoring Agent Skill</a
+          >
+        </div>
+      </header>
+
+      <section class="grid" aria-label="Interactive Slide Decks">
+        <a class="card" href="./showcase/">
+          <div>
+            <div class="badges">
+              <span class="badge blue">Core Runtime Wasm</span>
+              <span class="badge green">Markdown-First</span>
+            </div>
+            <h2>slidenotes Feature Showcase</h2>
+            <p>
+              A compact tour of slidenotes' built-in authoring ergonomics,
+              motion primitives, and pure Dunai FRP widgets.
+            </p>
+            <ul>
+              <li>4-level cascading incremental lists &amp; slide transitions</li>
+              <li>Spatial <code>.columns</code>, <code>.pin</code>, and TikZ-style anchor connectors</li>
+              <li>KaTeX sub-expression animations &amp; stepped code highlights</li>
+              <li>Built-in <code>EasingCurve</code> &amp; <code>StepGraph</code> FRP diagrams</li>
+            </ul>
+          </div>
+          <span class="cta">Launch Showcase Deck &rarr;</span>
+        </a>
+
+        <a class="card" href="./cdcl-sat-solvers/">
+          <div>
+            <div class="badges">
+              <span class="badge purple">Custom Haskell/Wasm Widgets</span>
+              <span class="badge blue">33 Slides · 日本語</span>
+            </div>
+            <h2>CDCL SAT Solvers Interactive Deck</h2>
+            <p>
+              Full technical talk ported into an independent slidenotes project
+              with live <code>diagrams</code> + Dunai FRP playgrounds compiled
+              to WebAssembly.
+            </p>
+            <ul>
+              <li><strong>Slide 18</strong>: Freehand drag-to-cut Implication Graph &amp; live learned-clause validator</li>
+              <li><strong>Slide 21</strong>: Stepped 1-UIP Resolution animation</li>
+              <li><strong>Slide 33</strong>: Interactive hover/pin Tseitin CNF AST explorer</li>
+              <li>Custom KaTeX color macros &amp; derivation tables</li>
+            </ul>
+          </div>
+          <span class="cta">Launch CDCL Interactive Deck &rarr;</span>
+        </a>
+      </section>
+
+      <section class="keys" aria-label="Keyboard Controls">
+        <h3>Keyboard Shortcuts inside Every Deck</h3>
+        <div class="key-grid">
+          <span><kbd>&rarr;</kbd> / <kbd>Space</kbd> Next step</span>
+          <span><kbd>&larr;</kbd> / <kbd>Shift+Space</kbd> Previous step</span>
+          <span><kbd>o</kbd> Slide overview</span>
+          <span><kbd>p</kbd> Presenter view</span>
+          <span><kbd>l</kbd> Laser pointer</span>
+          <span><kbd>d</kbd> Draw ink</span>
+          <span><kbd>Shift+d</kbd> Clear ink</span>
+        </div>
+      </section>
+
+      <footer>
+        Built automatically by GitHub Actions using native GHC 9.12.4 and
+        <code>wasm32-wasi-ghc-9.12</code> &middot;
+        <a href="https://github.com/konn/slidenotes">konn/slidenotes</a>
+      </footer>
+    </main>
+  </body>
+</html>

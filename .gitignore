@@ -200,3 +200,4 @@ workspace
 _shake/
 .shake/
 _build/
+_site/

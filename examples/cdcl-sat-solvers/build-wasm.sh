@@ -5,10 +5,12 @@ cd "$(dirname "$0")"
 
 mkdir -p _build/wasm
 
+CABAL_JOBS="${CABAL_JOBS:-5}"
+
 cabal build \
   --project-file=cabal-wasm.project \
   --builddir=dist-wasm \
-  -j5 \
+  -j"${CABAL_JOBS}" \
   exe:cdcl-slides-runtime
 
 WASM_BIN="$(
@@ -19,18 +21,27 @@ WASM_BIN="$(
 )"
 
 LIBDIR="$(wasm32-wasi-ghc-9.12 --print-libdir)"
-NODE_BIN="${NODE_BIN:-/Users/hiromi/.ghc-wasm/nodejs/bin/node}"
+NODE_BIN="${NODE_BIN:-$(command -v node || echo "$HOME/.ghc-wasm/nodejs/bin/node")}"
 if ! command -v "$NODE_BIN" >/dev/null 2>&1; then
-  NODE_BIN="node"
+  echo "node executable not found for post-link.mjs" >&2
+  exit 1
 fi
 
 "$NODE_BIN" "$LIBDIR/post-link.mjs" \
   -i "$WASM_BIN" \
   -o _build/wasm/ghc_wasm_jsffi.js
 
-WASM_OPT="${WASM_OPT:-/Users/hiromi/.ghc-wasm/binaryen/bin/wasm-opt}"
+WASM_OPT="${WASM_OPT:-$(command -v wasm-opt || echo "$HOME/.ghc-wasm/binaryen/bin/wasm-opt")}"
 if command -v "$WASM_OPT" >/dev/null 2>&1; then
-  "$WASM_OPT" -Oz "$WASM_BIN" -o _build/wasm/slidenotes-runtime.wasm
+  "$WASM_OPT" \
+    -Oz \
+    --enable-bulk-memory \
+    --enable-nontrapping-float-to-int \
+    --enable-sign-ext \
+    --enable-reference-types \
+    --enable-simd \
+    "$WASM_BIN" \
+    -o _build/wasm/slidenotes-runtime.wasm
 else
   cp "$WASM_BIN" _build/wasm/slidenotes-runtime.wasm
 fi

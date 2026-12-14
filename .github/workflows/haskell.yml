@@ -209,10 +209,21 @@ jobs:
         with:
           cabal-version: 3.14.2.0
           ghc-version: 9.12.4
-      - run: |
+      - name: Add cabal bin to PATH
+        run: echo "$HOME/.cabal/bin" >> "$GITHUB_PATH"
+      - name: Cache tilia binary
+        id: cache-tilia
+        uses: actions/cache@v4
+        with:
+          path: ~/.cabal/bin/tilia
+          key: tilia-${{ runner.os }}-ghc-9.12.4-tilia-0.2.0.1
+      - name: Install tilia
+        if: steps.cache-tilia.outputs.cache-hit != 'true'
+        run: |
           cabal update
-          cabal install tilia --install-method=copy --overwrite-policy=always
-          tilia check
+          cabal install --ignore-project tilia-0.2.0.1 --install-method=copy --overwrite-policy=always
+      - name: Check Haskell formatting
+        run: tilia check
         
   cabal-check:
     name: Cabal Check
