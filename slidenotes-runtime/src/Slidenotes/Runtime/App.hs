@@ -57,6 +57,7 @@ import Slidenotes.Runtime.Bridge
   , subscribeWidgetEvents
   , syncSlideDom
   , syncUrlHash
+  , toggleFullscreen
   , updateSlideStepDom
   )
 import Slidenotes.Runtime.Model
@@ -157,6 +158,7 @@ updateModel pool registryRef = \case
     prev <- get
     case scAct of
       ActOpenPresenter -> io_ openPresenterWindow
+      ActToggleFullscreen -> io_ toggleFullscreen
       ActClearInk ->
         io_ $ do
           clearSlideInk prev.slide
@@ -459,6 +461,7 @@ viewNormalStage st mOverlay =
                   , H.div_ [HP.id_ "sn-overlay-host", HP.class_ "sn-overlay-host"] []
                   , H.div_ [HP.id_ "sn-ink-layer", HP.class_ "sn-ink-layer"] []
                   , H.div_ [HP.id_ "sn-laser-dot", HP.class_ "sn-laser-dot"] []
+                  , H.div_ [HP.id_ "sn-pen-dot", HP.class_ "sn-pen-dot"] []
                   ]
               ]
           , H.div_
@@ -499,6 +502,12 @@ viewNormalStage st mOverlay =
                   , HE.onClick (MsgShortcut ActOpenPresenter)
                   ]
                   [text "⊞"]
+              , H.button_
+                  [ HP.class_ "sn-hud-btn"
+                  , HP.title_ "Fullscreen (f)"
+                  , HE.onClick (MsgShortcut ActToggleFullscreen)
+                  ]
+                  [text "⛶"]
               ]
           ]
             <> maybe [] (: []) mOverlay

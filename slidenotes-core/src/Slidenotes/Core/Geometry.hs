@@ -189,24 +189,32 @@ data AnchorRef = AnchorRef
   }
   deriving stock (Show, Eq, Ord, Generic)
 
--- | Parse @#id.side@ or @id@ into an 'AnchorRef'.
+-- | Parse @#id.side@, @#id:side@, or @id@ into an 'AnchorRef'.
 parseAnchorRef :: Text -> Maybe AnchorRef
 parseAnchorRef raw =
   let stripped = T.strip raw
       withoutHash = fromMaybeText stripped (T.stripPrefix "#" stripped)
    in if T.null withoutHash
         then Nothing
-        else case T.breakOnEnd "." withoutHash of
-          ("", whole) -> Just AnchorRef{target = whole, side = AnchorAuto}
-          (prefixWithDot, suffix) ->
-            let base = T.dropEnd 1 prefixWithDot
-             in case parseAnchorSide suffix of
-                  Just side
-                    | not (T.null base) -> Just AnchorRef{target = base, side}
-                  _ -> Just AnchorRef{target = withoutHash, side = AnchorAuto}
+        else case splitLastSide "." withoutHash of
+          Just ref -> Just ref
+          Nothing ->
+            case splitLastSide ":" withoutHash of
+              Just ref -> Just ref
+              Nothing -> Just AnchorRef{target = withoutHash, side = AnchorAuto}
   where
     fromMaybeText d Nothing = d
     fromMaybeText _ (Just v) = v
+
+    splitLastSide sep txt =
+      case T.breakOnEnd sep txt of
+        ("", _) -> Nothing
+        (prefixWithSep, suffix) ->
+          let base = T.dropEnd (T.length sep) prefixWithSep
+           in case parseAnchorSide suffix of
+                Just side
+                  | not (T.null base) -> Just AnchorRef{target = base, side}
+                _ -> Nothing
 
 -- | Resolve an anchor side on @src@ (using @peer@ when @side == AnchorAuto@),
 -- padded outward by @pad@ logical pixels.
@@ -427,6 +435,8 @@ data RingShape
 parseRingShape :: Text -> RingShape
 parseRingShape raw = case T.toLower (T.strip raw) of
   "rect" -> RingRect
+  "rounded" -> RingRect
+  "round" -> RingRect
   "box" -> RingRect
   "underline" -> RingUnderline
   _ -> RingEllipse

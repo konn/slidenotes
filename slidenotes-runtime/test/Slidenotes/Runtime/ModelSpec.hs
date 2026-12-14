@@ -112,6 +112,8 @@ test_runtime_model =
           @?= Just ActClearInk
         resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "s")
           @?= Just ActOpenPresenter
+        resolveShortcut defaultShortcutConfig (normalizeKeyCombo False False False False "f")
+          @?= Just ActToggleFullscreen
     , testCase "slideStart, slideEnd, firstSlide, lastSlide, and laser/pen toggles behave accurately" $ do
         let m = mkManifest [3, 2, 4]
             st0 = initialRuntimeState m ModeNormal

@@ -26,14 +26,23 @@ test_geometry :: TestTree
 test_geometry =
   testGroup
     "Slidenotes.Core.Geometry"
-    [ testCase "parseAnchorRef parses #id.side and bare ids" $ do
+    [ testCase "parseAnchorRef parses #id.side, id:side, and bare ids" $ do
         parseAnchorRef "#lhs.south"
           @?= Just AnchorRef{target = "lhs", side = AnchorSouth}
         parseAnchorRef "#note.nw"
           @?= Just AnchorRef{target = "note", side = AnchorNorthWest}
+        parseAnchorRef "build-out:bottom"
+          @?= Just AnchorRef{target = "build-out", side = AnchorSouth}
+        parseAnchorRef "#expr:top"
+          @?= Just AnchorRef{target = "expr", side = AnchorNorth}
         parseAnchorRef "box1"
           @?= Just AnchorRef{target = "box1", side = AnchorAuto}
         parseAnchorRef "" @?= Nothing
+    , testCase "parseRingShape supports rounded, rect, underline, and ellipse" $ do
+        parseRingShape "rounded" @?= RingRect
+        parseRingShape "rect" @?= RingRect
+        parseRingShape "underline" @?= RingUnderline
+        parseRingShape "ellipse" @?= RingEllipse
     , testProperty "AnchorNorth lies above AnchorSouth for every Rect" $ do
         r <- gen genRect
         let n = resolveAnchorPoint AnchorNorth 0 r r

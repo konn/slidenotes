@@ -441,6 +441,7 @@ applyShortcutAction act st = case act of
   ActToggleInk -> setInk (not st.inkActive) st
   ActClearInk -> st
   ActOpenPresenter -> st
+  ActToggleFullscreen -> st
   ActCustom _ -> st
 
 setNav

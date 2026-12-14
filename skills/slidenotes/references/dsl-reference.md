@@ -54,8 +54,9 @@ last_slide      = ["End"]
 toggle_laser    = ["l"]
 toggle_ink      = ["p"]
 clear_ink       = ["Shift+p", "Shift+d"]
-toggle_overview = ["o"]
-open_presenter  = ["s"]
+toggle_overview   = ["o"]
+open_presenter    = ["s"]
+toggle_fullscreen = ["f"]
 # Optional actions (unbound by default): peek_prev_slide, skip_or_return
 ```
 

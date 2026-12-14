@@ -511,6 +511,7 @@ data ShortcutAction
   | ActClearInk
   | ActToggleOverview
   | ActOpenPresenter
+  | ActToggleFullscreen
   | ActCustom !Text
   deriving stock (Show, Eq, Ord, Generic)
 
@@ -531,6 +532,8 @@ parseShortcutAction raw = case T.toLower (T.strip raw) of
   "clear_pen" -> ActClearInk
   "toggle_overview" -> ActToggleOverview
   "open_presenter" -> ActOpenPresenter
+  "toggle_fullscreen" -> ActToggleFullscreen
+  "fullscreen" -> ActToggleFullscreen
   other -> ActCustom other
 
 renderShortcutAction :: ShortcutAction -> Text
@@ -548,6 +551,7 @@ renderShortcutAction = \case
   ActClearInk -> "clear_ink"
   ActToggleOverview -> "toggle_overview"
   ActOpenPresenter -> "open_presenter"
+  ActToggleFullscreen -> "toggle_fullscreen"
   ActCustom name -> name
 
 instance ToJSON ShortcutAction where
@@ -626,6 +630,7 @@ defaultShortcutConfig =
           , (ActClearInk, ["Shift+p", "Shift+d"])
           , (ActToggleOverview, ["o"])
           , (ActOpenPresenter, ["s"])
+          , (ActToggleFullscreen, ["f"])
           ]
     }
 

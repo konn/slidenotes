@@ -21,6 +21,41 @@ let inkColor = "#e11d48";
 let inkWidth = 3.5;
 let inkStrokesBySlide = new Map();
 let activeSlideForInk = 0;
+let fullscreenBound = false;
+
+function isFullscreenActive() {
+  return Boolean(
+    document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.mozFullScreenElement ||
+      document.msFullscreenElement
+  );
+}
+
+function syncCursorAndFullscreenState() {
+  const fs = isFullscreenActive();
+  const hideCursor = fs || laserEnabled || inkEnabled;
+  if (document.documentElement) {
+    document.documentElement.classList.toggle("sn-fullscreen", fs);
+    document.documentElement.classList.toggle("sn-hide-cursor", hideCursor);
+  }
+  const frame = document.getElementById("sn-canvas-frame");
+  if (frame) {
+    frame.classList.toggle("sn-ink-cursor", inkEnabled);
+    frame.classList.toggle("sn-laser-cursor", laserEnabled && !inkEnabled);
+  }
+  const laserDot = document.getElementById("sn-laser-dot");
+  if (laserDot && !laserEnabled) laserDot.classList.remove("sn-laser-on");
+  const penDot = document.getElementById("sn-pen-dot");
+  if (penDot && !inkEnabled) penDot.classList.remove("sn-pen-on");
+}
+
+function ensureFullscreenListeners() {
+  if (fullscreenBound) return;
+  fullscreenBound = true;
+  document.addEventListener("fullscreenchange", syncCursorAndFullscreenState);
+  document.addEventListener("webkitfullscreenchange", syncCursorAndFullscreenState);
+}
 
 function broadcastSyncJson(jsonStr) {
   if (syncChannel) {
@@ -146,6 +181,14 @@ function attachPointerTools() {
         })
       );
     }
+    if (inkEnabled) {
+      const penDot = document.getElementById("sn-pen-dot");
+      if (penDot) {
+        penDot.style.left = `${(pt.nx * 100).toFixed(2)}%`;
+        penDot.style.top = `${(pt.ny * 100).toFixed(2)}%`;
+        penDot.classList.add("sn-pen-on");
+      }
+    }
     if (inkEnabled && drawing) {
       currentPoints.push({ x: pt.x, y: pt.y });
       const list = inkStrokesBySlide.get(activeSlideForInk) || [];
@@ -160,6 +203,11 @@ function attachPointerTools() {
       inkStrokesBySlide.set(activeSlideForInk, [...list.filter((s) => s.id !== "live"), preview]);
       renderInkLayer(activeSlideForInk);
     }
+  });
+
+  frame.addEventListener("pointerleave", () => {
+    const penDot = document.getElementById("sn-pen-dot");
+    if (penDot) penDot.classList.remove("sn-pen-on");
   });
 
   frame.addEventListener("pointerdown", (ev) => {
@@ -1187,6 +1235,31 @@ export function installSnBridge() {
       window.open(url.toString(), "slidenotes-presenter", "width=1200,height=780");
     },
 
+    toggleFullscreen() {
+      ensureFullscreenListeners();
+      if (isFullscreenActive()) {
+        const exit =
+          document.exitFullscreen ||
+          document.webkitExitFullscreen ||
+          document.mozCancelFullScreen ||
+          document.msExitFullscreen;
+        if (typeof exit === "function") {
+          Promise.resolve(exit.call(document)).catch(() => {});
+        }
+      } else {
+        const root = document.documentElement;
+        const req =
+          root.requestFullscreen ||
+          root.webkitRequestFullscreen ||
+          root.mozRequestFullScreen ||
+          root.msRequestFullscreen;
+        if (typeof req === "function") {
+          Promise.resolve(req.call(root)).catch(() => {});
+        }
+      }
+      syncCursorAndFullscreenState();
+    },
+
     readNotesHtml(slideIdx) {
       const tpl = document.querySelector(`.sn-notes-template[data-slide="${slideIdx}"]`);
       return tpl ? tpl.innerHTML : "";
@@ -1200,15 +1273,10 @@ export function installSnBridge() {
     },
 
     setToolFlags(laserOn, inkOn) {
+      ensureFullscreenListeners();
       laserEnabled = Boolean(laserOn);
       inkEnabled = Boolean(inkOn);
-      const frame = document.getElementById("sn-canvas-frame");
-      if (frame) {
-        frame.classList.toggle("sn-ink-cursor", inkEnabled);
-        frame.classList.toggle("sn-laser-cursor", laserEnabled && !inkEnabled);
-      }
-      const dot = document.getElementById("sn-laser-dot");
-      if (dot && !laserEnabled) dot.classList.remove("sn-laser-on");
+      syncCursorAndFullscreenState();
     },
 
     applyRemoteLaser(active, nx, ny) {

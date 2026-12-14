@@ -124,6 +124,7 @@ test_types =
               , ActClearInk
               , ActToggleOverview
               , ActOpenPresenter
+              , ActToggleFullscreen
               ]
         mapM_ (\a -> parseShortcutAction (renderShortcutAction a) @?= a) acts
         parseShortcutAction "toggle_pen" @?= ActToggleInk

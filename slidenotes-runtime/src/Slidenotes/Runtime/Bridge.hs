@@ -15,6 +15,7 @@ module Slidenotes.Runtime.Bridge
   , subscribeHotReload
   , sendSyncMessage
   , openPresenterWindow
+  , toggleFullscreen
   , mountPresenterNotes
   , setToolFlags
   , applyRemoteLaser
@@ -158,8 +159,9 @@ syncSlideDom
     void
       $ bridge # "swapSlide"
       $ (sIdx, cIdx, dirName, trName, macrosJson)
-    anchors <- refreshSvgOverlay logicalW logicalH cIdx dir
-    mountSlideWidgets pool registry themeName macros anchors cIdx dir
+    anchors0 <- refreshSvgOverlay logicalW logicalH cIdx dir
+    mountSlideWidgets pool registry themeName macros anchors0 cIdx dir
+    void $ refreshSvgOverlay logicalW logicalH cIdx dir
 
 -- | Fast path when stepping clicks within the same slide.
 updateSlideStepDom
@@ -267,6 +269,12 @@ openPresenterWindow :: IO ()
 openPresenterWindow = do
   bridge <- jsg "__snBridge"
   void $ bridge # "openPresenterWindow" $ ()
+
+-- | Toggle browser Fullscreen API on the document root.
+toggleFullscreen :: IO ()
+toggleFullscreen = do
+  bridge <- jsg "__snBridge"
+  void $ bridge # "toggleFullscreen" $ ()
 
 -- | Populate @#sn-presenter-notes@ from the active slide's notes template.
 mountPresenterNotes :: SlideIndex -> IO ()
