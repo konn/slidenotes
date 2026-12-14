@@ -294,6 +294,28 @@ test_compiler =
             res <- compileDeckText defaultCompileOptions rawMd
             case res of
               Left err -> fail (T.unpack err)
-              Right cr -> pure (BSL.fromStrict (TE.encodeUtf8 cr.html))
+              Right cr -> do
+                assertBool
+                  "emitted skylighting CSS block"
+                  ("<style id=\"sn-highlight-css\">" `T.isInfixOf` cr.html)
+                pure
+                  ( BSL.fromStrict
+                      (TE.encodeUtf8 (normalizeSkylightingCss cr.html))
+                  )
         )
     ]
+
+-- | Replace the upstream @skylighting-format-blaze-html@ stylesheet body inside
+-- @\<style id=\"sn-highlight-css\"\>@ with a stable marker so golden tests do
+-- not break on minor CSS selector tweaks between skylighting releases.
+normalizeSkylightingCss :: T.Text -> T.Text
+normalizeSkylightingCss html =
+  let openTag = "<style id=\"sn-highlight-css\">"
+      closeTag = "</style>"
+   in case T.breakOn openTag html of
+        (before, rest)
+          | T.null rest -> html
+          | otherwise ->
+              let afterOpen = T.drop (T.length openTag) rest
+                  (_, afterClose) = T.breakOn closeTag afterOpen
+               in before <> openTag <> "/* skylighting-css */" <> afterClose
