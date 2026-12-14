@@ -5,7 +5,9 @@
 -- @-O0@ static Wasm dev rebuilds.
 module Slidenotes.CLI.Dev
   ( DevOptions (..)
+  , WasmBuildOptions (..)
   , buildDeckToDir
+  , buildDeckWasm
   , tryBuildDeckToDir
   , bundleDeckAssets
   , bundleCssAssets
@@ -33,7 +35,10 @@ import System.Directory
   , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
+  , findExecutable
+  , getHomeDirectory
   , listDirectory
+  , makeAbsolute
   )
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeDirectory, (</>))
@@ -384,20 +389,54 @@ handleWatchEvent
                 notifyDeckReload hub rev
           (Nothing, Nothing) -> pure ()
 
+-- | Options for @slidenotes build-wasm@.
+data WasmBuildOptions = WasmBuildOptions
+  { deckDir :: !FilePath
+  , jobs :: !Int
+  , fastDev :: !Bool
+  }
+  deriving (Show, Eq)
+
+-- | Compile a standalone Haskell deck's custom Wasm runtime into
+-- @<deckDir>\/_build\/wasm\/{slidenotes-runtime.wasm,ghc_wasm_jsffi.js}@.
+buildDeckWasm :: WasmBuildOptions -> IO (Either Text FilePath)
+buildDeckWasm opts = do
+  mProj <- detectHaskellDeckProject opts.deckDir
+  case mProj of
+    Nothing ->
+      pure
+        ( Left
+            ( "No standalone Haskell deck project (.cabal + cabal-wasm.project) found in "
+                <> T.pack opts.deckDir
+            )
+        )
+    Just proj ->
+      buildDeckWasmTo
+        proj
+        (max 1 opts.jobs)
+        opts.fastDev
+        (proj.projectDir </> "_build" </> "wasm")
+
 -- | Fast @--no-ghci@ development Wasm build: compiles at @-O0@ and skips
 -- @wasm-opt@ to cut incremental rebuild times roughly in half.
 buildFastDevWasm :: HaskellDeckProject -> FilePath -> IO (Either Text ())
-buildFastDevWasm proj outDir = do
-  let buildDir = "dist-wasm-dev"
+buildFastDevWasm proj outDir =
+  fmap (const ()) <$> buildDeckWasmTo proj 4 True (outDir </> "runtime")
+
+buildDeckWasmTo
+  :: HaskellDeckProject -> Int -> Bool -> FilePath -> IO (Either Text FilePath)
+buildDeckWasmTo proj jobs fastDev outWasmDir = do
+  let buildDir = if fastDev then "dist-wasm-dev" else "dist-wasm"
       exeTarget = "exe:" <> T.unpack proj.executableName
+      optFlags = ["-O0" | fastDev]
       cabalArgs =
         [ "--project-file=" <> proj.wasmProjectFile
         , "--builddir=" <> buildDir
         , "build"
-        , "-O0"
-        , "-j4"
-        , exeTarget
+        , "-j" <> show jobs
         ]
+          <> optFlags
+          <> [exeTarget]
   (ec1, out1, err1) <-
     runProc proj.projectDir "cabal" cabalArgs
   case ec1 of
@@ -410,32 +449,96 @@ buildFastDevWasm proj outDir = do
           [ "--project-file=" <> proj.wasmProjectFile
           , "--builddir=" <> buildDir
           , "list-bin"
+          , "-v0"
           , exeTarget
           ]
       case ec2 of
         ExitFailure _ -> pure (Left (T.pack err2))
         ExitSuccess -> do
           let wasmBin = lastNonEmptyLine out2
-          (ec3, libdirOut, err3) <-
-            runProc proj.projectDir "wasm32-wasi-ghc-9.12" ["--print-libdir"]
-          case ec3 of
-            ExitFailure _ -> pure (Left (T.pack err3))
-            ExitSuccess -> do
-              let postLink = lastNonEmptyLine libdirOut </> "post-link.mjs"
-                  rtOut = outDir </> "runtime"
-                  outJs = rtOut </> "ghc_wasm_jsffi.js"
-                  outWasm = rtOut </> "slidenotes-runtime.wasm"
-              createDirectoryIfMissing True rtOut
-              (ec4, out4, err4) <-
-                runProc
-                  proj.projectDir
-                  postLink
-                  ["-i", wasmBin, "-o", outJs]
-              case ec4 of
-                ExitFailure _ -> pure (Left (T.pack (err4 <> "\n" <> out4)))
+          mWasmGhc <-
+            resolveTool
+              "wasm32-wasi-ghc-9.12"
+              ("wasm32-wasi-ghc" </> "bin" </> "wasm32-wasi-ghc-9.12")
+          case mWasmGhc of
+            Nothing ->
+              pure
+                ( Left
+                    "wasm32-wasi-ghc-9.12 not found on PATH or under ~/.ghc-wasm/wasm32-wasi-ghc/bin"
+                )
+            Just wasmGhc -> do
+              (ec3, libdirOut, err3) <-
+                runProc proj.projectDir wasmGhc ["--print-libdir"]
+              case ec3 of
+                ExitFailure _ -> pure (Left (T.pack err3))
                 ExitSuccess -> do
-                  copyFile wasmBin outWasm
-                  pure (Right ())
+                  mNode <- resolveTool "node" ("nodejs" </> "bin" </> "node")
+                  case mNode of
+                    Nothing ->
+                      pure
+                        ( Left
+                            "node executable not found on PATH or under ~/.ghc-wasm/nodejs/bin (needed for post-link.mjs)"
+                        )
+                    Just nodeBin -> do
+                      absOutWasmDir <- makeAbsolute outWasmDir
+                      let postLink =
+                            lastNonEmptyLine libdirOut </> "post-link.mjs"
+                          outJs = absOutWasmDir </> "ghc_wasm_jsffi.js"
+                          outWasm = absOutWasmDir </> "slidenotes-runtime.wasm"
+                      createDirectoryIfMissing True absOutWasmDir
+                      (ec4, out4, err4) <-
+                        runProc
+                          proj.projectDir
+                          nodeBin
+                          [postLink, "-i", wasmBin, "-o", outJs]
+                      case ec4 of
+                        ExitFailure _ ->
+                          pure (Left (T.pack (err4 <> "\n" <> out4)))
+                        ExitSuccess ->
+                          if fastDev
+                            then do
+                              copyFile wasmBin outWasm
+                              pure (Right outWasm)
+                            else do
+                              mWasmOpt <-
+                                resolveTool
+                                  "wasm-opt"
+                                  ("binaryen" </> "bin" </> "wasm-opt")
+                              case mWasmOpt of
+                                Nothing -> do
+                                  copyFile wasmBin outWasm
+                                  pure (Right outWasm)
+                                Just wasmOpt -> do
+                                  (ec5, out5, err5) <-
+                                    runProc
+                                      proj.projectDir
+                                      wasmOpt
+                                      [ "-Oz"
+                                      , "--enable-bulk-memory"
+                                      , "--enable-nontrapping-float-to-int"
+                                      , "--enable-sign-ext"
+                                      , "--enable-reference-types"
+                                      , "--enable-simd"
+                                      , wasmBin
+                                      , "-o"
+                                      , outWasm
+                                      ]
+                                  case ec5 of
+                                    ExitFailure _ ->
+                                      pure
+                                        (Left (T.pack (err5 <> "\n" <> out5)))
+                                    ExitSuccess -> pure (Right outWasm)
+
+resolveTool :: String -> FilePath -> IO (Maybe FilePath)
+resolveTool exeName ghcWasmRel = do
+  mPath <- findExecutable exeName
+  case mPath of
+    Just p -> pure (Just p)
+    Nothing -> do
+      home <- getHomeDirectory `catch` (\(_ :: SomeException) -> pure "")
+      let candidate = home </> ".ghc-wasm" </> ghcWasmRel
+      ex <- doesFileExist candidate
+      pure (if ex then Just candidate else Nothing)
 
 runProc :: FilePath -> FilePath -> [String] -> IO (ExitCode, String, String)
 runProc dir exe args =

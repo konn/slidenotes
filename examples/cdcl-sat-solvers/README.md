@@ -18,11 +18,8 @@
 cd examples/cdcl-sat-solvers
 cabal test -j5 cdcl-slides --test-show-details=direct
 
-# 2. カスタム Wasm ランタイムをビルド (_build/wasm/slidenotes-runtime.wasm)
-bash ./build-wasm.sh
-
-# 3. リポジトリルートからスライドをビルドまたはライブ配信
+# 2. リポジトリルートからカスタム Wasm + スライドを一発ビルド（またはライブ開発起動）
 cd ../..
-cabal run -j5 slidenotes -- build examples/cdcl-sat-solvers/slides.md -o _build/cdcl-dist
-cabal run -j5 slidenotes -- serve examples/cdcl-sat-solvers/slides.md -o _build/cdcl-dist --port 3030
+cabal run -j5 exe:slidenotes -- build examples/cdcl-sat-solvers/slides.md -o _build/cdcl-dist --with-wasm -j 5
+cabal run -j5 exe:slidenotes -- dev examples/cdcl-sat-solvers/slides.md -o _build/cdcl-dist --port 3030
 ```

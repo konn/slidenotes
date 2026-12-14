@@ -8,7 +8,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
 import Slidenotes.CLI (Command (..), formatDiagnostic, parserInfo)
-import Slidenotes.CLI.Dev (DevOptions (..))
+import Slidenotes.CLI.Dev (DevOptions (..), WasmBuildOptions (..))
 import Slidenotes.CLI.Scaffold (InitOptions (..))
 import Slidenotes.Compiler (CompileDiagnostic (..), DiagSeverity (..))
 
@@ -18,11 +18,22 @@ test_cli =
     "Slidenotes.CLI"
     [ testCase "parses build with default out-dir" $
         case execParserPure defaultPrefs parserInfo ["build", "slides.md"] of
-          Success cmd -> cmd @?= CmdBuild "slides.md" "dist"
+          Success cmd -> cmd @?= CmdBuild "slides.md" "dist" False 4
           other -> assertFailure ("Expected Success, got: " <> show other)
-    , testCase "parses build with custom -o out-dir" $
-        case execParserPure defaultPrefs parserInfo ["build", "slides.md", "-o", "out"] of
-          Success cmd -> cmd @?= CmdBuild "slides.md" "out"
+    , testCase "parses build with custom -o out-dir and --with-wasm" $
+        case execParserPure defaultPrefs parserInfo ["build", "slides.md", "-o", "out", "--with-wasm", "-j", "5"] of
+          Success cmd -> cmd @?= CmdBuild "slides.md" "out" True 5
+          other -> assertFailure ("Expected Success, got: " <> show other)
+    , testCase "parses build-wasm subcommand" $
+        case execParserPure defaultPrefs parserInfo ["build-wasm", "examples/showcase", "-j", "4", "--fast"] of
+          Success cmd ->
+            cmd
+              @?= CmdBuildWasm
+                WasmBuildOptions
+                  { deckDir = "examples/showcase"
+                  , jobs = 4
+                  , fastDev = True
+                  }
           other -> assertFailure ("Expected Success, got: " <> show other)
     , testCase "parses check subcommand" $
         case execParserPure defaultPrefs parserInfo ["check", "slides.md"] of

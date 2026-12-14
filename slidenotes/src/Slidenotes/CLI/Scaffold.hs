@@ -44,12 +44,15 @@ scaffoldHaskellWidgets :: FilePath -> IO [FilePath]
 scaffoldHaskellWidgets dir = do
   createDirectoryIfMissing True (dir </> "src")
   createDirectoryIfMissing True (dir </> "app")
+  createDirectoryIfMissing True (dir </> ".vscode")
   c1 <- writeIfMissing (dir </> "slidenotes-widgets.cabal") sampleWidgetsCabal
   c2 <- writeIfMissing (dir </> "cabal.project") sampleWidgetsProject
-  c3 <- writeIfMissing (dir </> "hie.yaml") sampleHieYaml
-  c4 <- writeIfMissing (dir </> "src" </> "Widgets.hs") sampleWidgetsHs
-  c5 <- writeIfMissing (dir </> "app" </> "Main.hs") sampleWidgetsMainHs
-  pure (c1 <> c2 <> c3 <> c4 <> c5)
+  c3 <- writeIfMissing (dir </> "cabal-wasm.project") sampleWidgetsWasmProject
+  c4 <- writeIfMissing (dir </> "hie.yaml") sampleHieYaml
+  c5 <- writeIfMissing (dir </> "src" </> "Widgets.hs") sampleWidgetsHs
+  c6 <- writeIfMissing (dir </> "app" </> "Main.hs") sampleWidgetsMainHs
+  c7 <- writeIfMissing (dir </> ".vscode" </> "tasks.json") sampleVsCodeTasks
+  pure (c1 <> c2 <> c3 <> c4 <> c5 <> c6 <> c7)
 
 writeIfMissing :: FilePath -> Text -> IO [FilePath]
 writeIfMissing path content = do
@@ -194,6 +197,59 @@ sampleWidgetsProject =
     , "  location: https://github.com/konn/ghc-wasm-earthly.git"
     , "  tag: e54c68f204b67507a757bcf7fe163b92bfc39805"
     , "  subdir: ghc-wasm-compat"
+    ]
+
+sampleWidgetsWasmProject :: Text
+sampleWidgetsWasmProject =
+  T.unlines
+    [ "with-compiler: wasm32-wasi-ghc-9.12"
+    , "with-hc-pkg: wasm32-wasi-ghc-pkg-9.12"
+    , ""
+    , "packages: ./slidenotes-widgets.cabal"
+    , ""
+    , "source-repository-package"
+    , "  type: git"
+    , "  location: https://github.com/konn/ghc-wasm-earthly.git"
+    , "  tag: e54c68f204b67507a757bcf7fe163b92bfc39805"
+    , "  subdir: ghc-wasm-compat"
+    , ""
+    , "tests: False"
+    , "benchmarks: False"
+    , ""
+    , "package *"
+    , "  documentation: False"
+    , "  shared: True"
+    ]
+
+sampleVsCodeTasks :: Text
+sampleVsCodeTasks =
+  T.unlines
+    [ "{"
+    , "  \"version\": \"2.0.0\","
+    , "  \"tasks\": ["
+    , "    {"
+    , "      \"label\": \"slidenotes: dev (live reload + GHCi Wasm)\","
+    , "      \"type\": \"shell\","
+    , "      \"command\": \"slidenotes dev slides.md -o _build/dist --port 3030\","
+    , "      \"isBackground\": true,"
+    , "      \"problemMatcher\": []"
+    , "    },"
+    , "    {"
+    , "      \"label\": \"slidenotes: build-wasm\","
+    , "      \"type\": \"shell\","
+    , "      \"command\": \"slidenotes build-wasm . -j 4\","
+    , "      \"group\": \"build\","
+    , "      \"problemMatcher\": []"
+    , "    },"
+    , "    {"
+    , "      \"label\": \"slidenotes: build (HTML + Wasm)\","
+    , "      \"type\": \"shell\","
+    , "      \"command\": \"slidenotes build slides.md -o dist --with-wasm -j 4\","
+    , "      \"group\": { \"kind\": \"build\", \"isDefault\": true },"
+    , "      \"problemMatcher\": []"
+    , "    }"
+    , "  ]"
+    , "}"
     ]
 
 sampleHieYaml :: Text

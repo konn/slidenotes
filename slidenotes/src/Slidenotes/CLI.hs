@@ -10,14 +10,21 @@ module Slidenotes.CLI
   )
 where
 
+import Control.Monad (when)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Options.Applicative
 import System.Exit (exitFailure)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO (hPutStrLn, stderr)
 
-import Slidenotes.CLI.Dev (DevOptions (..), buildDeckToDir, runDevServer)
+import Slidenotes.CLI.Dev
+  ( DevOptions (..)
+  , WasmBuildOptions (..)
+  , buildDeckToDir
+  , buildDeckWasm
+  , runDevServer
+  )
 import Slidenotes.CLI.Scaffold
   ( InitOptions (..)
   , scaffoldDeck
@@ -40,7 +47,8 @@ import Slidenotes.Server.PDF
 
 -- | Top-level CLI subcommands.
 data Command
-  = CmdBuild !FilePath !FilePath
+  = CmdBuild !FilePath !FilePath !Bool !Int
+  | CmdBuildWasm !WasmBuildOptions
   | CmdCheck !FilePath
   | CmdInit !InitOptions
   | CmdAddWidgets !FilePath
@@ -70,9 +78,57 @@ commandParser =
                       <> showDefault
                       <> help "Output directory for prerendered static HTML"
                   )
+                <*> switch
+                  ( long "with-wasm"
+                      <> help
+                        "Also compile the deck's custom Haskell Wasm runtime before bundling"
+                  )
+                <*> option
+                  auto
+                  ( long "jobs"
+                      <> short 'j'
+                      <> metavar "N"
+                      <> value 4
+                      <> showDefault
+                      <> help "Parallel Cabal jobs when --with-wasm is enabled"
+                  )
             )
             (progDesc "Compile a slide deck to prerendered static HTML")
         )
+        <> command
+          "build-wasm"
+          ( info
+              ( CmdBuildWasm
+                  <$> ( WasmBuildOptions
+                          <$> argument
+                            str
+                            ( metavar "DIR"
+                                <> value "."
+                                <> showDefault
+                                <> help
+                                  "Standalone Haskell deck directory (.cabal + cabal-wasm.project)"
+                            )
+                          <*> option
+                            auto
+                            ( long "jobs"
+                                <> short 'j'
+                                <> metavar "N"
+                                <> value 4
+                                <> showDefault
+                                <> help
+                                  "Parallel Cabal jobs for Wasm compilation"
+                            )
+                          <*> switch
+                            ( long "fast"
+                                <> help
+                                  "Fast dev Wasm build (-O0, skip wasm-opt -Oz)"
+                            )
+                      )
+              )
+              ( progDesc
+                  "Compile a deck's custom Haskell/Dunai Wasm runtime into _build/wasm/"
+              )
+          )
         <> command
           "check"
           ( info
@@ -309,13 +365,35 @@ formatDiagnostic d =
 -- | Execute a parsed 'Command'.
 executeCommand :: Command -> IO ()
 executeCommand = \case
-  CmdBuild mdPath outDir -> do
+  CmdBuild mdPath outDir withWasm jobs -> do
+    when withWasm $ do
+      res <-
+        buildDeckWasm
+          WasmBuildOptions
+            { deckDir = takeDirectory mdPath
+            , jobs
+            , fastDev = False
+            }
+      case res of
+        Left err -> do
+          hPutStrLn stderr ("Wasm build error:\n" <> T.unpack err)
+          exitFailure
+        Right outWasm ->
+          putStrLn ("Built custom Wasm runtime -> " <> outWasm)
     cr <- buildDeckToDir formatDiagnostic mdPath outDir
     putStrLn $
       "Built "
         <> show (length cr.manifest.slides)
         <> " slides -> "
         <> (outDir </> "index.html")
+  CmdBuildWasm opts -> do
+    res <- buildDeckWasm opts
+    case res of
+      Left err -> do
+        hPutStrLn stderr ("Wasm build error:\n" <> T.unpack err)
+        exitFailure
+      Right outWasm ->
+        putStrLn ("Built custom Wasm runtime -> " <> outWasm)
   CmdCheck mdPath -> do
     cr <- runCompile mdPath
     putStrLn $

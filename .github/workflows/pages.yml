@@ -95,11 +95,11 @@ jobs:
 
       - name: Build custom Showcase Wasm runtime
         run: |
-          CABAL_JOBS=4 bash examples/showcase/build-wasm.sh
+          cabal run -j4 exe:slidenotes -- build-wasm examples/showcase -j 4
 
       - name: Build custom CDCL Wasm runtime
         run: |
-          CABAL_JOBS=4 bash examples/cdcl-sat-solvers/build-wasm.sh
+          cabal run -j4 exe:slidenotes -- build-wasm examples/cdcl-sat-solvers -j 4
 
       - name: Save full Cabal store cache
         if: always() && steps.cache-cabal-store.outputs.cache-hit != 'true'
