@@ -28,8 +28,6 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Diagrams.Prelude ((#))
 import Diagrams.Prelude qualified as D
-import Graphics.Svg ((<<-))
-import Graphics.Svg qualified as Svg
 import Lucid (Html)
 import Lucid qualified as L
 import Lucid.Base (makeAttributes)
@@ -38,10 +36,13 @@ import Text.Read (readMaybe)
 import Slidenotes.FRP.Easing (Easing, easeOutCubic, lerp, parseEasing)
 import Slidenotes.FRP.Scene
   ( SlideDiagram
+  , canvasMoveTo
+  , canvasPt
+  , canvasSvgOptions
+  , diagramText
   , parseCssColour
-  , renderDiagramCanvas
+  , renderDiagramHtml
   , renderHtml
-  , svgToHtml
   )
 import Slidenotes.FRP.StepCanvas (stepValue)
 import Slidenotes.FRP.Types
@@ -180,7 +181,7 @@ easingCurveMSF durSec easeFn easeName =
           plotW = w - 2 * padX
           plotH = h - 2 * padY
           pal = frame.palette
-          toP u v = D.p2 (padX + u * plotW, -(padY + (1 - v) * plotH))
+          toP u v = canvasPt (padX + u * plotW) (padY + (1 - v) * plotH)
           samples =
             [ let u = fromIntegral i / 40 in toP u (easeFn u)
             | i <- [0 :: Int .. 40]
@@ -210,10 +211,10 @@ easingCurveMSF durSec easeFn easeName =
               # D.lwL 2
               # D.moveTo dotPt
           titleLbl =
-            D.text (T.unpack ("Dunai StepCanvas · " <> easeName))
+            diagramText ("Dunai StepCanvas · " <> easeName)
               # D.fontSizeL 13
               # D.fc (parseCssColour pal.muted)
-              # D.moveTo (D.p2 (padX + plotW / 2, -14))
+              # canvasMoveTo (padX + plotW / 2) 14
        in dot <> curve <> guide <> axes <> titleLbl
 
 easingCurveWidget :: WidgetProps -> WidgetMSF Text
@@ -227,15 +228,9 @@ easingCurveWidget wp =
         `pairWithFrame` ( \dia fr ->
                             let w = max 240 fr.width
                                 h = max 140 fr.height
-                                svgEl =
-                                  renderDiagramCanvas
-                                    w
-                                    h
-                                    [Svg.Class_ <<- "sn-frp-svg"]
-                                    dia
                              in renderHtml $
                                   L.div_ [L.class_ "sn-w-easing"] $ do
-                                    svgToHtml svgEl
+                                    renderDiagramHtml (canvasSvgOptions w h) dia
                                     L.toHtmlRaw caption
                         )
 
@@ -251,11 +246,15 @@ stepGraphMSF =
           pal = frame.palette
           t1 = max 0 (min 1 p)
           t2 = max 0 (min 1 (p - 1))
-          pA = D.p2 (w * 0.2, -(h * 0.5))
+          pA = canvasPt (w * 0.2) (h * 0.5)
           pB =
-            D.p2 (lerp (w * 0.35) (w * 0.5) t1, -(lerp (h * 0.5) (h * 0.28) t1))
+            canvasPt
+              (lerp (w * 0.35) (w * 0.5) t1)
+              (lerp (h * 0.5) (h * 0.28) t1)
           pC =
-            D.p2 (lerp (w * 0.5) (w * 0.8) t2, -(lerp (h * 0.28) (h * 0.58) t2))
+            canvasPt
+              (lerp (w * 0.5) (w * 0.8) t2)
+              (lerp (h * 0.28) (h * 0.58) t2)
           arrOpts col =
             D.with
               { D._headLength = D.local 10
@@ -271,7 +270,7 @@ stepGraphMSF =
             D.arrowBetween' (arrOpts (parseCssColour pal.green)) pB pC
               # D.opacity t2
           node col pt txt op =
-            ( D.text (T.unpack txt)
+            ( diagramText txt
                   # D.fontSizeL 13
                   # D.fc (parseCssColour pal.fg)
                 <> D.circle 22
@@ -294,14 +293,7 @@ stepGraphWidget _wp =
                         let w = max 280 fr.width
                             h = max 160 fr.height
                          in renderHtml
-                              ( svgToHtml
-                                  ( renderDiagramCanvas
-                                      w
-                                      h
-                                      [Svg.Class_ <<- "sn-frp-svg"]
-                                      dia
-                                  )
-                              )
+                              (renderDiagramHtml (canvasSvgOptions w h) dia)
                     )
 
 pairWithFrame :: WidgetMSF a -> (a -> WidgetFrame -> b) -> WidgetMSF b

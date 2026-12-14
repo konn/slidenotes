@@ -66,18 +66,21 @@ Because a `WidgetFactory` simply returns `WidgetMSF Text` (HTML/SVG markup), dec
 That said, **`slidenotes` shines brightest when you follow two recommended practices**:
 
 1. **Declarative Graphics with `diagrams` + Dunai FRP (Key Strength):**
-   Combining **`diagrams` (`diagrams-lib` + `diagrams-svg`)** with Dunai FRP (`StepCanvas`, `stepProgress`, `stepValue`, `WidgetEvent`) lets you build rich, composable, mathematically precise diagrams and interactive animations in pure Haskell and compile them directly to WebAssembly. Use `renderDiagramSvg` / `renderDiagramCanvas` from `Slidenotes.FRP` (and `svg-builder` when you need custom per-element `data-sn-hover` / `data-sn-action` attributes).
+   Combining **`diagrams` (`diagrams-lib` + `diagrams-svg`)** with Dunai FRP (`StepCanvas`, `stepProgress`, `stepValue`, `WidgetEvent`) lets you build rich, composable, mathematically precise diagrams and interactive animations in pure Haskell and compile them directly to WebAssembly.
+   - **Prefer the safe responsive SVG helpers in `Slidenotes.FRP`** (`defaultSvgOptions`, `canvasSvgOptions`, `interactiveSvgOptions`, `SvgFit`, `renderDiagram`, `renderDiagramHtml`, `svgCanvasElement`, `svgCanvasHtml`) instead of assembling raw `<svg viewBox=...>` attributes by hand:
+     - They automatically prevent duplicate `viewBox`/`width`/`height` attributes (a common `diagrams-svg` + `svg-builder` footgun), emit `preserveAspectRatio="xMidYMid meet"`, pin the Diagrams envelope to `(0, 0)..(w, h)` so pointer coordinates match 1:1, and apply responsive `max-width: 100%` / `max-height` sizing (`SvgFitWidth`, `SvgFitBox`, `SvgFitNatural`) so figures fit cleanly inside multi-column layouts and 1024×576 slides without clipping.
+     - For `interactiveSvgOptions w h`, `data-sn-canvas="1"` and `touch-action: none` are attached automatically.
+     - Use `canvasPt x y` / `canvasMoveTo x y` / `canvasPolyline` for top-left Y-down screen coordinates matching `WEPointerDown`/`WEPointerMove`, and `diagramText` / `diagramAlignedText` for crisp stroke-free SVG labels (automatically applying `# D.lw D.none`).
+     - Use `svgCanvasElement` / `svgCanvasHtml` when building custom `svg-builder` graphs that need per-element `data-sn-hover` / `data-sn-action` attributes.
 2. **HTML Composition via Pandoc Slots or HTML Combinator Libraries:**
    - Keep prose, explanations, and KaTeX math in **Pandoc Markdown slots** (`::: {.slot name="..."}`, `#fragment`, or `src=`) so Pandoc handles Markdown/math compilation and humans can edit slide text effortlessly.
-   - For widget-internal HTML UI (toolbars, buttons, status cards), you can use any HTML library you like; we recommend established combinator libraries such as **`lucid2`** (helper `renderHtml` / `svgToHtml` provided by `Slidenotes.FRP`) or **`blaze-html`** rather than hand-concatenating large HTML templates.
+   - For widget-internal HTML UI (toolbars, buttons, status cards), you can use any HTML library you like; we recommend established combinator libraries such as **`lucid2`** (helper `renderHtml` / `renderDiagramHtml` / `svgCanvasHtml` provided by `Slidenotes.FRP`) or **`blaze-html`** rather than hand-concatenating large HTML templates.
 
 ### Example: `diagrams` + `lucid2` Interactive Widget
 
 ```haskell
 import Diagrams.Prelude ((#))
 import Diagrams.Prelude qualified as D
-import Graphics.Svg ((<<-))
-import Graphics.Svg qualified as Svg
 import Lucid qualified as L
 import Lucid.Base (makeAttributes)
 import Slidenotes.FRP
@@ -88,13 +91,21 @@ counterWidget _wp =
     let next = foldl step count frame.events
         dia :: SlideDiagram
         dia =
-          D.circle (fromIntegral (max 12 (20 + next * 4)))
-            # D.fc (parseCssColour frame.palette.accent)
-            # D.moveTo (D.p2 (120, -60))
-        svgEl = renderDiagramCanvas 240 120 [Svg.Class_ <<- "sn-frp-svg"] dia
+          diagramText (T.pack (show next))
+            # D.fontSizeL 16
+            # D.fc (parseCssColour frame.palette.bg)
+            # canvasMoveTo 120 60
+            <> D.circle (fromIntegral (max 12 (20 + next * 4)))
+              # D.fc (parseCssColour frame.palette.accent)
+              # canvasMoveTo 120 60
+        svgOpts =
+          (canvasSvgOptions 240 120)
+            { fit = SvgFitWidth (Just 160)
+            , ariaLabel = Just "Counter visualization"
+            }
         out = renderHtml $
           L.div_ [L.class_ "sn-counter"] $ do
-            svgToHtml svgEl
+            renderDiagramHtml svgOpts dia
             L.button_ [L.type_ "button", makeAttributes "data-sn-action" "dec"] "-"
             L.span_ (L.toHtml (show next))
             L.button_ [L.type_ "button", makeAttributes "data-sn-action" "inc"] "+"

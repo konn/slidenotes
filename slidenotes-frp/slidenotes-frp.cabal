@@ -100,6 +100,7 @@ test-suite slidenotes-frp-test
     falsify >=0.4 && <0.5,
     slidenotes-core,
     slidenotes-frp,
+    svg-builder,
     tasty,
     tasty-falsify >=0.1 && <0.2,
     tasty-hunit,

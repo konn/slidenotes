@@ -50,8 +50,12 @@ import           Lucid.Base                 (makeAttributes)
 import           Numeric                    (showFFloat)
 
 import Slidenotes.Core.Geometry  (Point (..))
-import Slidenotes.FRP.Scene      (SlideDiagram, parseCssColour,
-                                  renderDiagramCanvas, renderHtml, svgToHtml)
+import Slidenotes.FRP.Scene      (SlideDiagram, SvgFit (..), SvgOptions (..),
+                                  canvasMoveTo, canvasPt, canvasSvgOptions,
+                                  diagramAlignedText, diagramText,
+                                  interactiveSvgOptions, parseCssColour,
+                                  renderDiagram, renderDiagramHtml, renderHtml,
+                                  svgCanvasElement, svgToHtml)
 import Slidenotes.FRP.StepCanvas (statefulWidget)
 import Slidenotes.FRP.Types      (ThemePalette (..), WidgetEvent (..),
                                   WidgetFrame (..), WidgetMSF, WidgetProps (..))
@@ -420,16 +424,12 @@ renderCutDemoHtml :: ThemePalette -> CutDemoState -> Html ()
 renderCutDemoHtml pal st = do
   let verdict = judgeImplicationCut st.stroke
       dia = buildCutDiagram pal st.stroke verdict
-      svgEl =
-        renderDiagramCanvas
-          640
-          310
-          [ Svg.Class_ <<- "sn-cdcl-svg sn-cdcl-drawable"
-          , Svg.makeAttribute "data-sn-canvas" "1"
-          , Svg.makeAttribute "role" "img"
-          , Svg.makeAttribute "aria-label" "CDCL 含意グラフ カット実験"
-          ]
-          dia
+      svgOpts =
+        (interactiveSvgOptions 640 310)
+          { fit = SvgFitWidth (Just 250)
+          , cssClass = "sn-cdcl-svg sn-cdcl-drawable"
+          , ariaLabel = Just "CDCL 含意グラフ カット実験"
+          }
   L.div_ [L.class_ "sn-cdcl-widget sn-cdcl-cut-demo"] $ do
     L.div_ [L.class_ "sn-cdcl-toolbar"] $ do
       L.span_ [L.class_ "sn-cdcl-hint"] "ドラッグで自由にカットを描画 / プリセット:"
@@ -444,7 +444,7 @@ renderCutDemoHtml pal st = do
           , makeAttributes "data-sn-action" "clear"
           ]
           "クリア"
-    svgToHtml svgEl
+    renderDiagramHtml svgOpts dia
     renderCutVerdictCard verdict
   where
     presetBtn :: Text -> Text -> Html ()
@@ -484,11 +484,10 @@ buildCutDiagram pal strokePts verdict =
           # D.lwL 1.2
           # D.moveTo (D.p2 (320, -155))
       legend =
-        D.alignedText 0 0.5 "黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)"
+        diagramAlignedText 0 0.5 "黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)"
           # D.fontSizeL 11
           # D.fc (parseCssColour pal.muted)
-          # D.lw D.none
-          # D.moveTo (D.p2 (18, -22))
+          # canvasMoveTo 18 22
       edgesDia =
         mconcat
           [ diagGraphEdge
@@ -619,13 +618,13 @@ applyResEvent st = \case
 renderResolutionDemoHtml :: ThemePalette -> Int -> Html ()
 renderResolutionDemoHtml pal step = do
   let graphEl =
-        renderDiagramCanvas
-          640
-          310
-          [ Svg.Class_ <<- "sn-cdcl-svg sn-cdcl-res-svg"
-          , Svg.makeAttribute "role" "img"
-          , Svg.makeAttribute "aria-label" "1-UIP 導出アニメーション"
-          ]
+        renderDiagram
+          ( (canvasSvgOptions 640 310)
+              { fit = SvgFitWidth (Just 250)
+              , cssClass = "sn-cdcl-svg sn-cdcl-res-svg"
+              , ariaLabel = Just "1-UIP 導出アニメーション"
+              }
+          )
           (buildResolutionDiagram pal step)
       stepPill :: Int -> Text -> Html ()
       stepPill idx lbl =
@@ -991,12 +990,14 @@ renderTseitinAstSvg pal active =
                   )
           | n <- tseitinNodes
           ]
-   in Svg.svg11_ (bgRect <> hintTxt <> edgeEls <> nodeEls)
-        `Svg.with` [ Svg.Class_ <<- "sn-ts-svg"
-                   , Svg.ViewBox_ <<- "0 0 276 312"
-                   , Svg.makeAttribute "role" "img"
-                   , Svg.makeAttribute "aria-label" "Tseitin 構文木"
-                   ]
+   in svgCanvasElement
+        ( (canvasSvgOptions 276 312)
+            { fit = SvgFitWidth (Just 280)
+            , cssClass = "sn-ts-svg"
+            , ariaLabel = Just "Tseitin 構文木"
+            }
+        )
+        (bgRect <> hintTxt <> edgeEls <> nodeEls)
 
 renderTseitinDemoHtml
   :: ThemePalette -> Maybe Text -> Maybe Text -> Html ()
@@ -1096,16 +1097,14 @@ renderCDCLSmallGraph wp frame =
               # D.lc (parseCssColour pal.purple)
               # D.lwL 3.5
               # D.dashingL [8, 5] 0
-              <> D.text "reason side"
+              <> diagramText "reason side"
                 # D.fontSizeL 12
                 # D.fc (parseCssColour pal.purple)
-                # D.lw D.none
-                # D.moveTo (D.p2 (58, -124))
-              <> D.text "conflict side"
+                # canvasMoveTo 58 124
+              <> diagramText "conflict side"
                 # D.fontSizeL 12
                 # D.fc (parseCssColour pal.red)
-                # D.lw D.none
-                # D.moveTo (D.p2 (332, -124))
+                # canvasMoveTo 332 124
           else mempty
       nodesDia =
         mconcat
@@ -1118,15 +1117,14 @@ renderCDCLSmallGraph wp frame =
           ]
       dia = nodesDia <> cutDia <> edgesDia <> bgFrame
    in renderHtml $
-        svgToHtml $
-          renderDiagramCanvas
-            400
-            240
-            [ Svg.Class_ <<- "sn-cdcl-svg sn-cdcl-small-svg"
-            , Svg.makeAttribute "role" "img"
-            , Svg.makeAttribute "aria-label" "含意グラフの例"
-            ]
-            dia
+        renderDiagramHtml
+          ( (canvasSvgOptions 400 240)
+              { fit = SvgFitBox (Just 390) (Just 240)
+              , cssClass = "sn-cdcl-svg sn-cdcl-small-svg"
+              , ariaLabel = Just "含意グラフの例"
+              }
+          )
+          dia
 
 -- | 4×4 Sudoku variable grid (@d_11@ .. @d_44@) with 2×2 block borders,
 -- built with @diagrams-lib@ + @diagrams-svg@.
@@ -1168,25 +1166,23 @@ renderSudokuGrid4x4 _wp frame =
           [ let cx = ox + (fromIntegral c + 0.5) * cellSize
                 cy = oy + (fromIntegral r + 0.52) * cellSize
                 lbl = "d" <> show (r + 1) <> show (c + 1)
-             in D.text lbl
+             in diagramText (T.pack lbl)
                   # D.fontSizeL 16
                   # D.fc fgCol
-                  # D.lw D.none
-                  # D.moveTo (D.p2 (cx, -cy))
+                  # canvasMoveTo cx cy
           | r <- [0 .. 3 :: Int]
           , c <- [0 .. 3 :: Int]
           ]
       dia = cellLabels <> gridLines <> bgSq
    in renderHtml $
-        svgToHtml $
-          renderDiagramCanvas
-            248
-            240
-            [ Svg.Class_ <<- "sn-sudoku-svg"
-            , Svg.makeAttribute "role" "img"
-            , Svg.makeAttribute "aria-label" "4x4 数独盤面"
-            ]
-            dia
+        renderDiagramHtml
+          ( (canvasSvgOptions 248 240)
+              { fit = SvgFitBox (Just 230) (Just 240)
+              , cssClass = "sn-sudoku-svg"
+              , ariaLabel = Just "4x4 数独盤面"
+              }
+          )
+          dia
 
 -- | Full widget registry for the standalone CDCL deck (built-ins + CDCL demos).
 cdclWidgets :: WidgetRegistry
@@ -1207,7 +1203,7 @@ cdclWidgets =
 --------------------------------------------------------------------------------
 
 toDiagPt :: Point -> D.P2 Double
-toDiagPt p = D.p2 (p.x, -p.y)
+toDiagPt p = canvasPt p.x p.y
 
 diagGraphEdge
   :: ThemePalette
@@ -1259,11 +1255,10 @@ diagCutNode pal isConflictSide isFrontier n =
               # D.lwL 2
           else mempty
       body =
-        D.text (T.unpack n.label)
+        diagramText n.label
           # D.fontSizeL 13.5
           # D.bold
           # D.fc txtCol
-          # D.lw D.none
           <> D.circle 18.5
             # D.fc fillCol
             # D.lc strokeCol
@@ -1271,11 +1266,10 @@ diagCutNode pal isConflictSide isFrontier n =
       lvlBadge =
         if n.isDecision
           then
-            D.text ("L" <> show n.level)
+            diagramText ("L" <> T.pack (show n.level))
               # D.fontSizeL 10
               # D.fc (parseCssColour pal.muted)
-              # D.lw D.none
-              # D.moveTo (D.p2 (0, -29))
+              # canvasMoveTo 0 29
           else mempty
    in (body <> halo <> lvlBadge) # D.moveTo (toDiagPt n.pos)
 
@@ -1304,11 +1298,10 @@ diagResNode pal mHighlight n =
             # D.lw D.none
         Nothing -> mempty
       body =
-        D.text (T.unpack n.label)
+        diagramText n.label
           # D.fontSizeL 13.5
           # D.bold
           # D.fc txtCol
-          # D.lw D.none
           <> D.circle 18.5
             # D.fc fillCol
             # D.lc strokeCol

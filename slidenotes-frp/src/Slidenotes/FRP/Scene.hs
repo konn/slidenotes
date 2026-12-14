@@ -8,14 +8,33 @@
 -- Canvas 2D command streams ('sceneToCanvasOps'). Compiles purely on native
 -- GHC and GHC WebAssembly with zero raw HTML/SVG string concatenation.
 module Slidenotes.FRP.Scene
-  ( -- * Real @diagrams-lib@ / @diagrams-svg@ Bridge
-    SlideDiagram
+  ( -- * Safe Responsive SVG Output Helpers
+    SvgFit (..)
+  , SvgOptions (..)
+  , defaultSvgOptions
+  , canvasSvgOptions
+  , interactiveSvgOptions
+  , renderDiagram
+  , renderDiagramHtml
+  , svgCanvasElement
+  , svgCanvasHtml
+  , renderScene
+
+    -- * Top-Left Canvas Coordinates & Crisp Text for @diagrams-lib@
+  , SlideDiagram
+  , pinCanvas
+  , canvasPt
+  , canvasVec
+  , canvasMoveTo
+  , canvasPolyline
+  , diagramText
+  , diagramAlignedText
+  , parseCssColour
+
+    -- * Low-Level @diagrams-svg@ & @lucid2@ Bridges
   , renderDiagramSvg
   , renderDiagramCanvas
   , renderDiagramText
-  , parseCssColour
-
-    -- * @lucid2@ HTML & Typed SVG Helpers
   , renderHtml
   , svgToHtml
 
@@ -76,47 +95,316 @@ import Numeric (showFFloat)
 import Slidenotes.Core.Geometry (Point (..))
 
 --------------------------------------------------------------------------------
--- Real diagrams-lib / diagrams-svg Bridge
+-- Safe Responsive SVG Output Helpers & diagrams-svg Bridge
 --------------------------------------------------------------------------------
 
 -- | Alias for a 2D vector diagram rendered by @diagrams-svg@.
 type SlideDiagram = Diagram SVG
 
--- | Render a @diagrams-lib@ 'SlideDiagram' to a typed @svg-builder@
--- 'Svg.Element' fitted to @(width, height)@.
-renderDiagramSvg
-  :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Svg.Element
-renderDiagramSvg w h attrs dia =
-  let opts =
-        DSVG.SVGOptions
-          { DSVG._size = D.mkSizeSpec2D (Just w) (Just h)
-          , DSVG._svgDefinitions = Nothing
-          , DSVG._idPrefix = ""
-          , DSVG._svgAttributes = attrs
-          , DSVG._generateDoctype = False
-          }
-   in D.renderDia SVG opts dia
+-- | Responsive sizing policy for an SVG diagram embedded inside a slide or
+-- multi-column layout. Prevents accidental horizontal column overflow and
+-- vertical bottom-edge clipping without hand-writing fragile CSS.
+data SvgFit
+  = -- | Fit container width (@max-width: 100%@), optionally capping rendered
+    -- CSS height to @Just maxH@ px while preserving aspect ratio.
+    SvgFitWidth !(Maybe Double)
+  | -- | Fit inside an optional @(maxWidth, maxHeight)@ CSS pixel box while
+    -- preserving aspect ratio and never exceeding container width.
+    SvgFitBox !(Maybe Double) !(Maybe Double)
+  | -- | Keep the logical pixel size, still capped at @max-width: 100%@ so it
+    -- never overflows narrow multi-column grids.
+    SvgFitNatural
+  deriving stock (Show, Eq, Generic)
 
--- | Render a @diagrams-lib@ 'SlideDiagram' locked to a fixed @(0, 0) .. (w, h)@
--- logical viewBox where @diagrams@ coordinate @p2 (x, -y)@ maps 1:1 to browser
--- SVG pixel coordinate @(x, y)@. Ideal for interactive pointer canvases.
-renderDiagramCanvas
-  :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Svg.Element
-renderDiagramCanvas w h attrs dia =
+-- | Battery-included options for safe, responsive, viewBox-managed SVG output
+-- from @diagrams-lib@, @svg-builder@, or 'Scene'.
+data SvgOptions = SvgOptions
+  { width :: !Double
+    -- ^ Logical SVG coordinate width (@viewBox@ width).
+  , height :: !Double
+    -- ^ Logical SVG coordinate height (@viewBox@ height).
+  , fit :: !SvgFit
+    -- ^ Responsive sizing policy inside slides and multi-column grids.
+  , interactive :: !Bool
+    -- ^ When 'True', attaches @data-sn-canvas="1"@ and @touch-action:none@ so
+    -- browser pointer events map 1:1 to logical @(0..width, 0..height)@ via
+    -- @getScreenCTM().inverse()@.
+  , pinEnvelope :: !Bool
+    -- ^ When 'True', pins the @diagrams@ envelope strictly to
+    -- @(0, 0)..(width, height)@ so @diagrams-svg@ emits exact
+    -- @viewBox="0.0 0.0 width height"@ regardless of content bounds.
+  , preserveAspectRatio :: !Text
+    -- ^ SVG @preserveAspectRatio@ attribute (default @"xMidYMid meet"@).
+  , cssClass :: !Text
+    -- ^ CSS class(es) applied to the root @<svg>@ (default @"sn-frp-svg"@).
+  , ariaLabel :: !(Maybe Text)
+    -- ^ Optional accessible label (@role="img"@ + @aria-label@).
+  , extraAttrs :: ![(Text, Text)]
+    -- ^ Extra @(name, value)@ SVG attributes; managed @viewBox@/@width@/@height@
+    -- are automatically filtered out and duplicate @class@/@style@ entries are
+    -- cleanly merged with delimiters.
+  }
+  deriving stock (Show, Eq, Generic)
+
+-- | Default responsive SVG options for auto-fitted diagrams of size @(w, h)@.
+defaultSvgOptions :: Double -> Double -> SvgOptions
+defaultSvgOptions w h =
+  SvgOptions
+    { width = w
+    , height = h
+    , fit = SvgFitWidth Nothing
+    , interactive = False
+    , pinEnvelope = False
+    , preserveAspectRatio = "xMidYMid meet"
+    , cssClass = "sn-frp-svg"
+    , ariaLabel = Nothing
+    , extraAttrs = []
+    }
+
+-- | Responsive SVG options locked to a fixed top-left @(0, 0)..(w, h)@ canvas
+-- whose rendered height is capped at @h@ px by default so figures stay inside
+-- the slide frame.
+canvasSvgOptions :: Double -> Double -> SvgOptions
+canvasSvgOptions w h =
+  (defaultSvgOptions w h)
+    { fit = SvgFitWidth (Just h)
+    , pinEnvelope = True
+    }
+
+-- | Responsive SVG options for interactive pointer-draggable canvases locked to
+-- @(0, 0)..(w, h)@ with @data-sn-canvas="1"@ and @touch-action:none@ enabled.
+interactiveSvgOptions :: Double -> Double -> SvgOptions
+interactiveSvgOptions w h =
+  (canvasSvgOptions w h)
+    { interactive = True
+    }
+
+-- | Convert top-left SVG screen coordinates @(x, y)@ into a @diagrams@ point
+-- matching 'pinCanvas' / 'renderDiagramCanvas' (@y@ points downward).
+canvasPt :: Double -> Double -> D.P2 Double
+canvasPt x y = D.p2 (x, -y)
+
+-- | Convert a top-left SVG screen displacement @(dx, dy)@ into a @diagrams@
+-- vector (@dy > 0@ points downward).
+canvasVec :: Double -> Double -> D.V2 Double
+canvasVec dx dy = D.r2 (dx, -dy)
+
+-- | Position a 'SlideDiagram' at top-left SVG canvas coordinates @(x, y)@.
+canvasMoveTo :: Double -> Double -> SlideDiagram -> SlideDiagram
+canvasMoveTo x y = D.moveTo (canvasPt x y)
+
+-- | Build a polyline through top-left SVG canvas coordinates @(x, y)@.
+-- Safely returns 'mempty' when fewer than two points are provided.
+canvasPolyline :: [(Double, Double)] -> SlideDiagram
+canvasPolyline pts
+  | length pts < 2 = mempty
+  | otherwise = D.fromVertices (map (uncurry canvasPt) pts)
+
+-- | Crisp centered SVG text for @diagrams-svg@ with stroke explicitly disabled
+-- (@# D.lw D.none@) so glyphs never acquire an unwanted black outline.
+diagramText :: Text -> SlideDiagram
+diagramText t = D.text (T.unpack t) # D.lw D.none
+
+-- | Crisp aligned SVG text for @diagrams-svg@ with stroke explicitly disabled.
+diagramAlignedText :: Double -> Double -> Text -> SlideDiagram
+diagramAlignedText ax ay t = D.alignedText ax ay (T.unpack t) # D.lw D.none
+
+-- | Lock a 'SlideDiagram''s envelope strictly to @(0, 0)..(w, h)@ in top-left
+-- canvas coordinates so @diagrams-svg@ emits exact @viewBox="0.0 0.0 w h"@
+-- and browser pointer coordinates never drift.
+pinCanvas :: Double -> Double -> SlideDiagram -> SlideDiagram
+pinCanvas w h dia =
   let frameBox :: SlideDiagram
       frameBox =
         D.rect w h
           # D.lw D.none
           # D.moveTo (D.p2 (w / 2, -(h / 2)))
-      pinned :: SlideDiagram
-      pinned = D.withEnvelope frameBox dia
-   in renderDiagramSvg w h attrs pinned
+   in D.withEnvelope frameBox dia
+
+-- | Render a @diagrams-lib@ 'SlideDiagram' using safe, responsive 'SvgOptions'.
+-- Automatically handles envelope pinning, single @viewBox@, aspect ratio,
+-- responsive CSS containment, and interactive canvas attributes.
+renderDiagram :: SvgOptions -> SlideDiagram -> Svg.Element
+renderDiagram opts dia =
+  let dia' =
+        if opts.pinEnvelope
+          then pinCanvas opts.width opts.height dia
+          else dia
+   in renderDiagramSvg opts.width opts.height (buildCommonSvgAttrs opts) dia'
+
+-- | Render a 'SlideDiagram' directly into a @lucid2@ 'Html' fragment using
+-- safe, responsive 'SvgOptions'.
+renderDiagramHtml :: SvgOptions -> SlideDiagram -> Html ()
+renderDiagramHtml opts = svgToHtml . renderDiagram opts
+
+-- | Wrap an arbitrary @svg-builder@ body element in a responsive root @<svg>@
+-- element using 'SvgOptions' (single @viewBox@, @preserveAspectRatio@,
+-- responsive @max-width@/@max-height@ sizing, and optional interactive canvas
+-- attributes). Ideal for custom @svg-builder@ graphs with @data-sn-hover@ nodes.
+svgCanvasElement :: SvgOptions -> Svg.Element -> Svg.Element
+svgCanvasElement opts body =
+  Svg.svg11_ body
+    `Svg.with` ( [ Svg.ViewBox_
+                     <<- ("0 0 " <> fmtD opts.width <> " " <> fmtD opts.height)
+                 , Svg.Width_ <<- fmtD opts.width
+                 , Svg.Height_ <<- fmtD opts.height
+                 ]
+                   <> buildCommonSvgAttrs opts
+               )
+
+-- | Render an @svg-builder@ body directly into a @lucid2@ 'Html' fragment via
+-- 'svgCanvasElement'.
+svgCanvasHtml :: SvgOptions -> Svg.Element -> Html ()
+svgCanvasHtml opts = svgToHtml . svgCanvasElement opts
+
+-- | Render a @diagrams-lib@ 'SlideDiagram' to a typed @svg-builder@
+-- 'Svg.Element' fitted to @(width, height)@. Managed @viewBox@/@width@/@height@
+-- attributes are automatically stripped from @attrs@ so @svg-builder@ can never
+-- concatenate duplicate attributes into an invalid @viewBox@.
+renderDiagramSvg
+  :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Svg.Element
+renderDiagramSvg w h attrs dia =
+  let safeAttrs = ensurePreserveAspectRatio (sanitizeDiagramAttrs attrs)
+      opts =
+        DSVG.SVGOptions
+          { DSVG._size = D.mkSizeSpec2D (Just w) (Just h)
+          , DSVG._svgDefinitions = Nothing
+          , DSVG._idPrefix = ""
+          , DSVG._svgAttributes = safeAttrs
+          , DSVG._generateDoctype = False
+          }
+   in D.renderDia SVG opts dia
+
+-- | Render a @diagrams-lib@ 'SlideDiagram' locked to a fixed @(0, 0) .. (w, h)@
+-- logical viewBox where 'canvasPt' @(x, y)@ maps 1:1 to browser SVG coordinate
+-- @(x, y)@. Ideal for interactive pointer canvases.
+renderDiagramCanvas
+  :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Svg.Element
+renderDiagramCanvas w h attrs dia =
+  renderDiagramSvg w h attrs (pinCanvas w h dia)
 
 -- | Render a @diagrams-lib@ 'SlideDiagram' to strict 'Text'.
 renderDiagramText
   :: Double -> Double -> [Svg.Attribute] -> SlideDiagram -> Text
 renderDiagramText w h attrs =
   TL.toStrict . Svg.renderText . renderDiagramSvg w h attrs
+
+buildCommonSvgAttrs :: SvgOptions -> [Svg.Attribute]
+buildCommonSvgAttrs opts =
+  let basePairs :: [(Text, Text)]
+      basePairs =
+        catMaybes
+          [ if T.null opts.preserveAspectRatio
+              then Nothing
+              else Just ("preserveAspectRatio", opts.preserveAspectRatio)
+          , if T.null opts.cssClass
+              then Nothing
+              else Just ("class", opts.cssClass)
+          , Just ("style", svgFitStyle opts.fit opts.interactive)
+          , if opts.interactive
+              then Just ("data-sn-canvas", "1")
+              else Nothing
+          , fmap (const ("role", "img")) opts.ariaLabel
+          , fmap ("aria-label",) opts.ariaLabel
+          ]
+      filtered =
+        [ (k, v)
+        | (k, v) <- basePairs <> opts.extraAttrs
+        , not (isManagedSvgAttr (T.toLower (T.strip k)))
+        ]
+      classes =
+        [ T.strip v
+        | (k, v) <- filtered
+        , T.toLower (T.strip k) == "class"
+        , not (T.null (T.strip v))
+        ]
+      styles =
+        [ T.dropWhileEnd (== ';') (T.strip v)
+        | (k, v) <- filtered
+        , T.toLower (T.strip k) == "style"
+        , not (T.null (T.strip v))
+        ]
+      others =
+        dedupLastByKey
+          [ (T.strip k, v)
+          | (k, v) <- filtered
+          , let lk = T.toLower (T.strip k)
+          , lk /= "class" && lk /= "style"
+          ]
+   in [Svg.makeAttribute k v | (k, v) <- others]
+        <> [Svg.Class_ <<- T.unwords classes | not (null classes)]
+        <> [ Svg.Style_ <<- (T.intercalate ";" styles <> ";")
+           | not (null styles)
+           ]
+  where
+    dedupLastByKey :: [(Text, Text)] -> [(Text, Text)]
+    dedupLastByKey = reverse . go [] . reverse
+      where
+        go _ [] = []
+        go seen (pair@(k, _) : rest)
+          | lk `elem` seen = go seen rest
+          | otherwise = pair : go (lk : seen) rest
+          where
+            lk = T.toLower k
+
+svgFitStyle :: SvgFit -> Bool -> Text
+svgFitStyle fit interactiveFlag =
+  let sizing = case fit of
+        SvgFitWidth Nothing ->
+          "display:block;width:100%;max-width:100%;height:auto;"
+        SvgFitWidth (Just maxH) ->
+          "display:block;width:auto;max-width:100%;max-height:"
+            <> fmtD maxH
+            <> "px;height:auto;margin:0 auto;"
+        SvgFitBox mMaxW mMaxH ->
+          "display:block;width:auto;max-width:"
+            <> maybe "100%" (\mw -> "min(100%," <> fmtD mw <> "px)") mMaxW
+            <> ";"
+            <> maybe "" (\mh -> "max-height:" <> fmtD mh <> "px;") mMaxH
+            <> "height:auto;margin:0 auto;"
+        SvgFitNatural ->
+          "display:block;max-width:100%;height:auto;margin:0 auto;"
+      inter =
+        if interactiveFlag
+          then "touch-action:none;user-select:none;"
+          else ""
+   in sizing <> inter
+
+isManagedSvgAttr :: Text -> Bool
+isManagedSvgAttr k =
+  k `elem` ["viewbox", "width", "height", "xmlns", "xmlns:xlink", "version"]
+
+-- | Extract the lowercased attribute name of a typed @svg-builder@ attribute
+-- without touching or re-escaping its value.
+svgAttrName :: Svg.Attribute -> Maybe Text
+svgAttrName attr =
+  case T.stripPrefix "<g " (TL.toStrict (Svg.renderText (Svg.g_ [attr] mempty))) of
+    Just rest ->
+      let (k, eqRest) = T.breakOn "=" rest
+       in if T.null eqRest then Nothing else Just (T.toLower (T.strip k))
+    Nothing -> Nothing
+
+-- | Strip root SVG attributes managed by @diagrams-svg@ (preventing
+-- @svg-builder@ from concatenating duplicate @viewBox@/@width@/@height@) and
+-- deduplicate conflicting attribute names (last value wins).
+sanitizeDiagramAttrs :: [Svg.Attribute] -> [Svg.Attribute]
+sanitizeDiagramAttrs =
+  reverse
+    . go []
+    . reverse
+    . filter (maybe True (not . isManagedSvgAttr) . svgAttrName)
+  where
+    go _ [] = []
+    go seen (a : rest) = case svgAttrName a of
+      Just k
+        | k `elem` seen && k /= "class" && k /= "style" -> go seen rest
+        | otherwise -> a : go (k : seen) rest
+      Nothing -> a : go seen rest
+
+ensurePreserveAspectRatio :: [Svg.Attribute] -> [Svg.Attribute]
+ensurePreserveAspectRatio attrs
+  | any ((== Just "preserveaspectratio") . svgAttrName) attrs = attrs
+  | otherwise = (Svg.PreserveAspectRatio_ <<- "xMidYMid meet") : attrs
 
 -- | Parse a CSS hex color (@#rrggbb@ or @#rgb@) into a @colour@ 'Colour',
 -- falling back to a neutral slate color on CSS custom properties or @rgba(...)@.
@@ -275,15 +563,17 @@ withFontSize fs = SceneStyled (\s -> s{fontSize = fs})
 withTextAnchor :: Text -> Scene -> Scene
 withTextAnchor anchor = SceneStyled (\s -> s{textAnchor = anchor})
 
+-- | Render a 'Scene' to a typed @svg-builder@ 'Svg.Element' using 'SvgOptions'.
+renderScene :: SvgOptions -> Scene -> Svg.Element
+renderScene opts scene =
+  svgCanvasElement opts (renderSceneBody scene)
+
 -- | Render a 'Scene' to a typed @svg-builder@ 'Svg.Element'.
 renderSceneElement :: Double -> Double -> Scene -> Svg.Element
-renderSceneElement w h scene =
-  Svg.svg11_ (arrowDefs <> go defaultStyle scene)
-    `Svg.with` [ Svg.Class_ <<- "sn-frp-svg"
-               , Svg.ViewBox_ <<- ("0 0 " <> fmtD w <> " " <> fmtD h)
-               , Svg.Width_ <<- fmtD w
-               , Svg.Height_ <<- fmtD h
-               ]
+renderSceneElement w h = renderScene (defaultSvgOptions w h)
+
+renderSceneBody :: Scene -> Svg.Element
+renderSceneBody scene = arrowDefs <> go defaultStyle scene
   where
     arrowDefs :: Svg.Element
     arrowDefs =
