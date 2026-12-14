@@ -23,7 +23,9 @@ import Slidenotes.FRP
   , WidgetProps (..)
   , WidgetRegistry
   , defaultWidgetRegistry
+  , State
   , statefulWidget
+  , statefulWidget'
   , stepProgress
   , stepValue
   , runWidgetFrames
@@ -51,7 +53,7 @@ Always use `stepProgress`, `stepLerp`, or `stepValue` from `Slidenotes.FRP.StepC
 
 ## 3. Building Interactive Widgets (`WidgetEvent`)
 
-Use `statefulWidget :: s -> (WidgetFrame -> s -> (Text, s)) -> WidgetMSF Text` to build pure interactive SVG/HTML widgets driven by browser events:
+Use `statefulWidget :: s -> (WidgetFrame -> State s a) -> WidgetMSF a` (backed by strict `Control.Monad.Trans.State.Strict.State`, or `statefulWidget' :: s -> (WidgetFrame -> s -> (a, s)) -> WidgetMSF a` for explicit tuple transitions) to build pure interactive SVG/HTML widgets driven by browser events:
 
 | HTML Attribute inside Widget Output | Event Routed to Haskell |
 |---|---|
@@ -79,6 +81,7 @@ That said, **`slidenotes` shines brightest when you follow two recommended pract
 ### Example: `diagrams` + `lucid2` Interactive Widget
 
 ```haskell
+import Control.Monad.Trans.State.Strict (get, modify')
 import Diagrams.Prelude ((#))
 import Diagrams.Prelude qualified as D
 import Lucid qualified as L
@@ -87,9 +90,10 @@ import Slidenotes.FRP
 
 counterWidget :: WidgetProps -> WidgetMSF Text
 counterWidget _wp =
-  statefulWidget (0 :: Int) $ \frame count ->
-    let next = foldl step count frame.events
-        dia :: SlideDiagram
+  statefulWidget (0 :: Int) $ \frame -> do
+    modify' (\count -> foldl step count frame.events)
+    next <- get
+    let dia :: SlideDiagram
         dia =
           diagramText (T.pack (show next))
             # D.fontSizeL 16
@@ -103,13 +107,12 @@ counterWidget _wp =
             { fit = SvgFitWidth (Just 160)
             , ariaLabel = Just "Counter visualization"
             }
-        out = renderHtml $
-          L.div_ [L.class_ "sn-counter"] $ do
-            renderDiagramHtml svgOpts dia
-            L.button_ [L.type_ "button", makeAttributes "data-sn-action" "dec"] "-"
-            L.span_ (L.toHtml (show next))
-            L.button_ [L.type_ "button", makeAttributes "data-sn-action" "inc"] "+"
-     in (out, next)
+    pure $ renderHtml $
+      L.div_ [L.class_ "sn-counter"] $ do
+        renderDiagramHtml svgOpts dia
+        L.button_ [L.type_ "button", makeAttributes "data-sn-action" "dec"] "-"
+        L.span_ (L.toHtml (show next))
+        L.button_ [L.type_ "button", makeAttributes "data-sn-action" "inc"] "+"
   where
     step n (WEAction "inc") = n + 1
     step n (WEAction "dec") = n - 1

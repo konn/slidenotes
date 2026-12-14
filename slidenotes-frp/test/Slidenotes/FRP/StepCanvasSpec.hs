@@ -3,6 +3,7 @@ module Slidenotes.FRP.StepCanvasSpec
   )
 where
 
+import Control.Monad.Trans.State.Strict (get, modify')
 import Test.Falsify (assert, gen, (.$))
 import Test.Falsify.Generator qualified as Gen
 import Test.Falsify.Predicate qualified as P
@@ -13,7 +14,13 @@ import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
 import Slidenotes.Core.Types (StepDirection (..))
 import Slidenotes.FRP.Easing (easeLinear, easeOutCubic)
-import Slidenotes.FRP.StepCanvas (runWidgetFrames, stepProgress, stepValue)
+import Slidenotes.FRP.StepCanvas
+  ( runWidgetFrames
+  , statefulWidget
+  , statefulWidget'
+  , stepProgress
+  , stepValue
+  )
 import Slidenotes.FRP.Types (WidgetFrame (..), defaultWidgetFrame)
 
 mkFrame :: Int -> StepDirection -> Double -> WidgetFrame
@@ -72,6 +79,21 @@ test_step_canvas =
             assertBool "reaches 100 after 0.5s" (abs (lastDef 0 rest - 100) < 1e-6)
             assertBool "intermediate value strictly between 0 and 100" (any (\v -> v > 1 && v < 99) rest)
           [] -> assertBool "non-empty output" False
+    , testCase "statefulWidget (strict State) and statefulWidget' agree across frames" $ do
+        let msfState =
+              statefulWidget (0 :: Int) $ \frame -> do
+                modify' (+ frame.click)
+                get
+            msfRaw =
+              statefulWidget' (0 :: Int) $ \frame acc ->
+                let acc' = acc + frame.click in (acc', acc')
+            frames =
+              [ mkFrame 1 StepForward 0.016
+              , mkFrame 2 StepForward 0.016
+              , mkFrame 3 StepForward 0.016
+              ]
+        runWidgetFrames msfState frames @?= [1, 3, 6]
+        runWidgetFrames msfRaw frames @?= [1, 3, 6]
     ]
   where
     lastDef d [] = d

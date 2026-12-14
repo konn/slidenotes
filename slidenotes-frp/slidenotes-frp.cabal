@@ -77,6 +77,7 @@ library
     slidenotes-core >=0.1 && <0.2,
     svg-builder >=0.1 && <0.2,
     text >=2.0 && <2.2,
+    transformers >=0.5.6 && <0.7,
 
 test-suite slidenotes-frp-test
   import: defaults
@@ -105,5 +106,6 @@ test-suite slidenotes-frp-test
     tasty-falsify >=0.1 && <0.2,
     tasty-hunit,
     text,
+    transformers,
 
   build-tool-depends: tasty-discover:tasty-discover

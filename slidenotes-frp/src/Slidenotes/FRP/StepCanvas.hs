@@ -6,13 +6,16 @@ module Slidenotes.FRP.StepCanvas
   , stepLerp
   , stepValue
   , holdStep
+  , State
   , statefulWidget
+  , statefulWidget'
   , newWidgetRunner
   , runWidgetFrames
   )
 where
 
 import Control.Arrow ((>>>))
+import Control.Monad.Trans.State.Strict (State, runState)
 import Data.Functor.Identity (Identity, runIdentity)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.MonadicStreamFunction
@@ -155,11 +158,16 @@ stepValue durSec ease targetAtClick =
 holdStep :: (Int -> a) -> WidgetMSF a
 holdStep f = arr (f . (.click))
 
--- | Lift a pure state transition @(WidgetFrame -> s -> (a, s))@ into a
+-- | Lift a strict 'State' transition @(WidgetFrame -> State s a)@ into a
 -- stateful Dunai 'WidgetMSF'. Ideal for interactive canvas/SVG widgets that
 -- process 'Slidenotes.FRP.Types.WidgetEvent's alongside slide clicks.
-statefulWidget :: s -> (WidgetFrame -> s -> (a, s)) -> WidgetMSF a
-statefulWidget initSt stepFn = feedback initSt (arr (uncurry stepFn))
+statefulWidget :: s -> (WidgetFrame -> State s a) -> WidgetMSF a
+statefulWidget initSt stepM = statefulWidget' initSt (runState . stepM)
+
+-- | Lower-level variant of 'statefulWidget' taking an explicit pure state
+-- transition @(WidgetFrame -> s -> (a, s))@.
+statefulWidget' :: s -> (WidgetFrame -> s -> (a, s)) -> WidgetMSF a
+statefulWidget' initSt stepFn = feedback initSt (arr (uncurry stepFn))
 
 -- | Allocate a stateful @IO@ stepper for a pure Dunai 'WidgetMSF', preserving
 -- internal 'MSF' state across frames and interactive events.

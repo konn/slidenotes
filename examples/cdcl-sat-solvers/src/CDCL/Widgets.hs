@@ -50,18 +50,23 @@ import qualified Lucid                      as L
 import           Lucid.Base                 (makeAttributes)
 import           Numeric                    (showFFloat)
 
-import Slidenotes.Core.Geometry  (Point, Point2 (..), angle, distance, nearZero,
-                                  normalize, (*^), (^+^), (^-^))
-import Slidenotes.FRP.Scene      (SlideDiagram, SvgFit (..), SvgOptions (..),
-                                  canvasMoveTo, canvasPt, canvasSvgOptions,
-                                  diagramAlignedText, diagramText,
-                                  interactiveSvgOptions, parseCssColour,
-                                  renderDiagram, renderDiagramHtml, renderHtml,
-                                  svgCanvasElement, svgToHtml)
-import Slidenotes.FRP.StepCanvas (statefulWidget)
-import Slidenotes.FRP.Types      (ThemePalette (..), WidgetEvent (..),
-                                  WidgetFrame (..), WidgetMSF, WidgetProps (..))
-import Slidenotes.FRP.Widgets    (WidgetRegistry, defaultWidgetRegistry)
+import Control.Monad.Trans.State.Strict (get, modify')
+import Slidenotes.Core.Geometry         (Point, Point2 (..), angle, distance,
+                                         nearZero, normalize, (*^), (^+^),
+                                         (^-^))
+import Slidenotes.FRP.Scene             (SlideDiagram, SvgFit (..),
+                                         SvgOptions (..), canvasMoveTo,
+                                         canvasPt, canvasSvgOptions,
+                                         diagramAlignedText, diagramText,
+                                         interactiveSvgOptions, parseCssColour,
+                                         renderDiagram, renderDiagramHtml,
+                                         renderHtml, svgCanvasElement,
+                                         svgToHtml)
+import Slidenotes.FRP.StepCanvas        (statefulWidget)
+import Slidenotes.FRP.Types             (ThemePalette (..), WidgetEvent (..),
+                                         WidgetFrame (..), WidgetMSF,
+                                         WidgetProps (..))
+import Slidenotes.FRP.Widgets           (WidgetRegistry, defaultWidgetRegistry)
 
 --------------------------------------------------------------------------------
 -- Implication Graph Model & Pure Cut Validator
@@ -401,9 +406,10 @@ cdclCutDemoMSF wp =
               Nothing -> Just "C"
               other   -> other
           }
-   in statefulWidget initSt $ \frame st0 ->
-        let st1 = foldl applyCutEvent st0 frame.events
-         in (renderHtml (renderCutDemoHtml frame.palette st1), st1)
+   in statefulWidget initSt $ \frame -> do
+        modify' (\st0 -> foldl applyCutEvent st0 frame.events)
+        st1 <- get
+        pure (renderHtml (renderCutDemoHtml frame.palette st1))
 
 applyCutEvent :: CutDemoState -> WidgetEvent -> CutDemoState
 applyCutEvent st = \case
@@ -600,13 +606,15 @@ data ResDemoState = ResDemoState
 -- learned clause @(-2, -10)@, built with @diagrams-lib@ + @lucid2@.
 cdclResolutionDemoMSF :: WidgetProps -> WidgetMSF Text
 cdclResolutionDemoMSF _wp =
-  statefulWidget (ResDemoState 0 0) $ \frame st0 ->
-    let stAfterClick =
-          if frame.click /= st0.lastClick
-            then ResDemoState (clampStep frame.click) frame.click
-            else st0
-        st1 = foldl applyResEvent stAfterClick frame.events
-     in (renderHtml (renderResolutionDemoHtml frame.palette st1.step), st1)
+  statefulWidget (ResDemoState 0 0) $ \frame -> do
+    modify' $ \st0 ->
+      let stAfterClick =
+            if frame.click /= st0.lastClick
+              then ResDemoState (clampStep frame.click) frame.click
+              else st0
+       in foldl applyResEvent stAfterClick frame.events
+    st1 <- get
+    pure (renderHtml (renderResolutionDemoHtml frame.palette st1.step))
 
 clampStep :: Int -> Int
 clampStep n = max 0 (min 4 n)
@@ -817,12 +825,13 @@ data TseitinState = TseitinState
 -- and @lucid2@.
 tseitinCnfDemoMSF :: WidgetProps -> WidgetMSF Text
 tseitinCnfDemoMSF _wp =
-  statefulWidget (TseitinState Nothing Nothing) $ \frame st0 ->
-    let st1 = foldl applyTseitinEvent st0 frame.events
-        active = case st1.hovered of
+  statefulWidget (TseitinState Nothing Nothing) $ \frame -> do
+    modify' (\st0 -> foldl applyTseitinEvent st0 frame.events)
+    st1 <- get
+    let active = case st1.hovered of
           Just h  -> Just h
           Nothing -> st1.pinned
-     in (renderHtml (renderTseitinDemoHtml frame.palette active st1.pinned), st1)
+    pure (renderHtml (renderTseitinDemoHtml frame.palette active st1.pinned))
 
 applyTseitinEvent :: TseitinState -> WidgetEvent -> TseitinState
 applyTseitinEvent st = \case
