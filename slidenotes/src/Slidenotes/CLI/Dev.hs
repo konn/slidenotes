@@ -33,6 +33,7 @@ import System.Directory
   , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
+  , listDirectory
   )
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeDirectory, (</>))
@@ -187,6 +188,13 @@ bundleDeckAssets deckDir themeName outDir = do
     , deckDir </> ".." </> ".." </> "_build" </> "wasm" </> "ghc_wasm_jsffi.js"
     ]
     (rtOut </> "ghc_wasm_jsffi.js")
+  mapM_
+    ( \sub -> do
+        let srcDir = deckDir </> sub
+        ex <- doesDirectoryExist srcDir
+        when ex (copyDirectoryRecursive srcDir (outDir </> sub))
+    )
+    ["assets", "images", "public"]
 
 -- | Run the live development server with real-time file watching, instant
 -- CSS\/HTML HMR, error overlays, and GHCi Wasm (default) or fast @-O0@ Wasm
@@ -468,3 +476,20 @@ copyFirstExists (src : rest) dst = do
   if exists
     then copyFile src dst
     else copyFirstExists rest dst
+
+copyDirectoryRecursive :: FilePath -> FilePath -> IO ()
+copyDirectoryRecursive srcDir dstDir = do
+  createDirectoryIfMissing True dstDir
+  entries <- listDirectory srcDir
+  mapM_
+    ( \name -> do
+        let src = srcDir </> name
+            dst = dstDir </> name
+        isDir <- doesDirectoryExist src
+        if isDir
+          then copyDirectoryRecursive src dst
+          else do
+            isFile <- doesFileExist src
+            when isFile (copyFile src dst)
+    )
+    entries

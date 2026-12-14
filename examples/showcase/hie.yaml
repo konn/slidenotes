@@ -1,0 +1,8 @@
+cradle:
+  cabal:
+    - path: "./src"
+      component: "lib:showcase-slides"
+    - path: "./app"
+      component: "exe:showcase-slides-runtime"
+    - path: "./test"
+      component: "test:showcase-slides-test"

@@ -120,7 +120,7 @@ implies
 
 Mount any widget via `::: {.widget name="<WidgetName>" ...}`:
 
-- Built-in widgets: `Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`, `EasingCurve`, `StepGraph`
+- Built-in generic widgets: `Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`
 - Custom interactive Haskell/Wasm widgets: create a deck-local Cabal library (`slidenotes init --with-haskell` or `slidenotes add-widgets`), register your widgets with `startSlidenotesWith`, and compile your deck's Wasm runtime.
 - **Recommended graphics & HTML authoring style for custom widgets:**
   - **Declarative Graphics (`diagrams` + FRP):** A signature strength of `slidenotes` is combining **`diagrams` (`diagrams-lib` + `diagrams-svg`)** with **Dunai FRP** (`StepCanvas`, `WidgetEvent`) to build composable, animated, interactive vector diagrams that compile straight to Wasm.

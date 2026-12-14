@@ -106,18 +106,28 @@ sampleSlides title withHs =
     , "- TikZ-style anchor connectors from `#id` or `\\mark`"
     , ":::"
     , "::: {.column}"
-    , "::: {.widget name=\"EasingCurve\" easing=\"out-cubic\" steps=2}"
-    , "::: {.slot name=\"caption\"}"
-    , "Pure Dunai `StepCanvas` widget."
-    , ":::"
-    , ":::"
-    , ":::"
-    , ":::"
-    , ""
-    , "::: notes"
-    , "Press `p` for presenter view, `o` for overview, `l` for laser, `d` for ink."
-    , ":::"
     ]
+      <> ( if withHs
+             then
+               [ "::: {.widget name=\"PulseCircle\" steps=1}"
+               , "::: {.slot name=\"caption\"}"
+               , "Custom Dunai `StepCanvas` widget from `src/Widgets.hs`."
+               , ":::"
+               , ":::"
+               ]
+             else
+               [ "::: {.widget name=\"Box\" color=\"blue\" label=\"Built-in Widget\"}"
+               , "Pure Markdown + CSS + built-in widgets require zero Haskell code."
+               , ":::"
+               ]
+         )
+      <> [ ":::"
+         , ":::"
+         , ""
+         , "::: notes"
+         , "Press `s` for presenter view, `o` for overview, `l` for laser, `p` for pen, `f` for fullscreen."
+         , ":::"
+         ]
       <> if withHs
         then
           [ ""

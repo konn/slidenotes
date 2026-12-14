@@ -32,7 +32,7 @@ test_widgets =
         assertBool "contains svg element" ("<svg " `T.isInfixOf` svg)
         assertBool "contains arrow marker" ("sn-frp-arrow" `T.isInfixOf` svg)
         assertBool "emits 3 canvas ops" (length ops == 3)
-    , testCase "defaultWidgetRegistry provides all core widgets" $ do
+    , testCase "defaultWidgetRegistry provides all generic core widgets" $ do
         let required =
               [ "Box"
               , "Callout"
@@ -40,12 +40,15 @@ test_widgets =
               , "DerivationTree"
               , "CodeTrace"
               , "StepTable"
-              , "EasingCurve"
-              , "StepGraph"
               ]
         mapM_
           (\name -> assertBool ("registered: " <> T.unpack name) (Map.member name defaultWidgetRegistry))
           required
+        assertBool
+          "showcase demo widgets stay out of core registry"
+          ( not (Map.member "EasingCurve" defaultWidgetRegistry)
+              && not (Map.member "StepGraph" defaultWidgetRegistry)
+          )
     , testCase "DerivationTree renders premises, bar, rule, and conclusion" $ do
         let wp =
               WidgetProps
@@ -60,18 +63,25 @@ test_widgets =
             html = renderDerivationTreeWidget wp defaultWidgetFrame
         assertBool "premises rendered" ("sn-deriv-premise" `T.isInfixOf` html)
         assertBool "rule rendered" ("(R-Add)" `T.isInfixOf` html)
-    , testCase "EasingCurve MSF steps deterministically to SVG with single valid viewBox" $ do
-        case lookupWidget "EasingCurve" defaultWidgetRegistry of
-          Nothing -> assertBool "EasingCurve registered" False
+    , testCase "CodeTrace widget MSF steps deterministically across clicks" $ do
+        case lookupWidget "CodeTrace" defaultWidgetRegistry of
+          Nothing -> assertBool "CodeTrace registered" False
           Just factory -> do
-            let msf = factory emptyWidgetProps
+            let wp =
+                  emptyWidgetProps
+                    { props = Map.singleton "states" "x = 1 | x = 2"
+                    }
+                msf = factory wp
                 f0 = defaultWidgetFrame
                 f1 = WidgetFrame 1 StepForward 0.25 0.25 400 200 defaultPalette Map.empty []
                 outs = runWidgetFrames msf [f0, f1]
-            assertBool "2 SVG outputs" (length outs == 2 && all ("<svg " `T.isInfixOf`) outs)
+            assertBool "2 HTML outputs" (length outs == 2)
             assertBool
-              "viewBox is not duplicated"
-              (all (\o -> "viewBox=\"0.0 0.0 " `T.isInfixOf` o && not ("0.000.0" `T.isInfixOf` o)) outs)
+              "step 0 renders first state"
+              (case outs of (o0 : _) -> "x = 1" `T.isInfixOf` o0; _ -> False)
+            assertBool
+              "step 1 renders second state"
+              (case outs of (_ : o1 : _) -> "x = 2" `T.isInfixOf` o1; _ -> False)
     , testCase "renderDiagram strips conflicting viewBox/width/height and merges classes/styles" $ do
         let opts =
               (interactiveSvgOptions 640 310)

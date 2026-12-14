@@ -93,6 +93,10 @@ jobs:
         run: |
           cabal run -j4 exe:shake-slidenotes -- build-wasm
 
+      - name: Build custom Showcase Wasm runtime
+        run: |
+          CABAL_JOBS=4 bash examples/showcase/build-wasm.sh
+
       - name: Build custom CDCL Wasm runtime
         run: |
           CABAL_JOBS=4 bash examples/cdcl-sat-solvers/build-wasm.sh

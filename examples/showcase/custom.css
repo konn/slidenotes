@@ -1,0 +1,37 @@
+/* Showcase-specific deck styling */
+
+.hero-logo {
+  width: 480px;
+  max-width: 78%;
+  height: auto;
+  display: block;
+  margin: 0 auto 8px;
+}
+
+.hero-logo-dark {
+  display: none;
+}
+
+body[data-color-schema="dark"] .hero-logo-light {
+  display: none;
+}
+
+body[data-color-schema="dark"] .hero-logo-dark {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  body[data-color-schema="auto"] .hero-logo-light {
+    display: none;
+  }
+  body[data-color-schema="auto"] .hero-logo-dark {
+    display: block;
+  }
+}
+
+.sn-w-easing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}

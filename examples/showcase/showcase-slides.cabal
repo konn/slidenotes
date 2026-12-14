@@ -1,0 +1,102 @@
+cabal-version: 3.4
+name: showcase-slides
+version: 0.1.0.0
+synopsis: Standalone slidenotes showcase deck with Dunai FRP animation widgets
+description:
+  Independent slidenotes presentation project implementing the showcase deck's
+  custom Dunai FRP + diagrams widgets (EasingCurve and StepGraph), compiled to
+  WebAssembly and served alongside slidenotes' built-in declarative widgets.
+
+category: Graphics
+author: Hiromi ISHII
+maintainer: konn.jinro_at_gmail.com
+copyright: (c) Hiromi ISHII 2026- present
+license: BSD-3-Clause
+license-file: LICENSE
+build-type: Simple
+tested-with: ghc ==9.12.4
+
+common defaults
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wmissing-export-lists
+    -Wmissing-home-modules
+    -Wpartial-fields
+    -Wredundant-constraints
+    -Wunused-packages
+
+  default-language: GHC2021
+  default-extensions:
+    DisambiguateRecordFields
+    DuplicateRecordFields
+    LambdaCase
+    NamedFieldPuns
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+  build-depends: base >=4.18 && <5
+
+library
+  import: defaults
+  hs-source-dirs: src
+  exposed-modules:
+    Showcase.Widgets
+
+  build-depends:
+    containers >=0.6 && <0.9,
+    diagrams-lib >=1.5 && <1.7,
+    dunai >=0.13 && <0.15,
+    lucid2 >=0.0.2022 && <0.1,
+    slidenotes-frp >=0.1 && <0.2,
+    text >=2.0 && <2.2,
+
+executable showcase-slides-runtime
+  import: defaults
+  hs-source-dirs: app
+  main-is: Main.hs
+
+  if arch(wasm32)
+    ghc-options:
+      -no-hs-main
+      -optl-mexec-model=reactor
+      "-optl-Wl,--export=hs_start"
+  else
+    ghc-options:
+      -fplugin=GHC.Wasm.FFI.Plugin
+      -threaded
+      -rtsopts
+      -with-rtsopts=-N
+
+    build-depends:
+      ghc-wasm-compat >=0.1 && <0.2
+
+  build-depends:
+    showcase-slides,
+    slidenotes-runtime >=0.1 && <0.2,
+
+test-suite showcase-slides-test
+  import: defaults
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Test.hs
+  other-modules:
+    Showcase.WidgetsSpec
+
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    containers,
+    showcase-slides,
+    slidenotes-core,
+    slidenotes-frp,
+    tasty >=1.5 && <1.6,
+    tasty-hunit >=0.10 && <0.11,
+    text,

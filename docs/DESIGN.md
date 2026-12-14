@@ -475,8 +475,9 @@ last_slide      = ["End"]
 toggle_laser    = ["l"]
 toggle_ink      = ["p"]
 clear_ink       = ["Shift+p", "Shift+d"]
-toggle_overview = ["o"]
-open_presenter  = ["s"]
+toggle_overview   = ["o"]
+open_presenter    = ["s"]
+toggle_fullscreen = ["f"]
 # Optional breadcrumb actions: peek_prev_slide, skip_or_return
 ```
 
@@ -605,7 +606,7 @@ Shake orchestrates both **repository development** and **deck builds**:
 - [x] Implement `slidenotes-frp` (`WidgetFrame` including measured `anchors :: Map Text Rect`, `stepProgress`/`stepLerp`/`stepValue`, forward-ease/backward-snap invariant, easing curves, `ThemePalette` binding, and pure `diagrams`-inspired vector `Scene` targeting both inline SVG and Canvas 2D ops).
 - [x] Mount Dunai `MSF` widgets cleanly inside `slidenotes-runtime` with inline Markdown slots, indirect `#fragment` references, and measured anchor injection, verified on both native GHC and `wasm32-wasi`.
 - [x] Implement `slidenotes init [--with-haskell]` and `slidenotes add-widgets` scaffolding a standard Cabal widget library (`slidenotes-widgets.cabal`, `cabal.project`, `hie.yaml`, `src/Widgets.hs`) with full HLS support.
-- [x] Implement core reusable widgets (`Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`, `EasingCurve`, `StepGraph`) and verify deterministic `MSF` stepping & `falsify` property tests.
+- [x] Implement generic core reusable widgets (`Box`, `Callout`, `Agenda`, `DerivationTree`, `CodeTrace`, `StepTable`) in `slidenotes-frp` and showcase demo widgets (`EasingCurve`, `StepGraph`) in standalone `examples/showcase/`, verified with deterministic `MSF` stepping & `falsify` property tests.
 
 ### Milestone 4 — Presenter Mode, LAN Remote, Laser, Ink & PDF Export *(Complete)*
 - [x] Implement `slidenotes-server` (Warp + WebSockets, live reload, LAN URL + terminal QR code, optional ink persistence).

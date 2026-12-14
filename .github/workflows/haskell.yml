@@ -96,6 +96,10 @@ jobs:
           path: dist-newstyle
           key: ${{ steps.cache-keys.outputs.dist }}
 
+      - name: Test Standalone Showcase Example Deck
+        working-directory: examples/showcase
+        run: cabal test -j4 --enable-tests test:showcase-slides-test --test-show-details=direct
+
       - name: Test Standalone CDCL Example Deck
         working-directory: examples/cdcl-sat-solvers
         run: cabal test -j4 --enable-tests test:cdcl-slides-test --test-show-details=direct
