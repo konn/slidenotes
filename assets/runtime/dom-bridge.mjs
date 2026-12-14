@@ -1446,6 +1446,7 @@ export function installSnBridge() {
     },
 
     showDevErrorOverlay(errMsg) {
+      this.setDevStatusBadge("");
       let el = document.getElementById("sn-dev-error-overlay");
       if (!el) {
         el = document.createElement("div");

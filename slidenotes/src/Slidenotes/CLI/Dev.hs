@@ -71,8 +71,8 @@ import Slidenotes.Server.Ghci
   , GhciConfig (..)
   , GhciSession
   , HaskellDeckProject (..)
+  , claimGhciMainUrl
   , detectHaskellDeckProject
-  , getGhciMainUrl
   , reloadGhciSession
   , restartGhciSession
   , startGhciSession
@@ -294,7 +294,7 @@ runDevServer fmtDiag opts = do
           , bindHost = opts.bindHost
           , port = opts.port
           , annotationsFile = initialAnn
-          , devGhciUrl = fmap getGhciMainUrl mGhciSession
+          , devGhciUrl = fmap claimGhciMainUrl mGhciSession
           }
   runSlideServerWithHub srvCfg hub
     `finally` do

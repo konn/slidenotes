@@ -8,12 +8,15 @@ module Slidenotes.Server.Ghci
   , GhciCallbacks (..)
   , GhciConfig (..)
   , GhciSession
+  , LiveUrlState (..)
+  , stepClaimUrl
   , parseCabalComponents
   , parseGhciMainUrl
   , detectHaskellDeckProject
   , ghciPromptSentinel
   , startGhciSession
   , getGhciMainUrl
+  , claimGhciMainUrl
   , reloadGhciSession
   , restartGhciSession
   , stopGhciSession
@@ -37,6 +40,7 @@ import Control.Concurrent.STM
   ( TVar
   , atomically
   , newTVarIO
+  , readTVar
   , readTVarIO
   , writeTVar
   )
@@ -78,6 +82,7 @@ import System.Process
   , ProcessHandle
   , StdStream (..)
   , createProcess
+  , interruptProcessGroupOf
   , proc
   , terminateProcess
   , waitForProcess
@@ -124,13 +129,36 @@ data ActiveProc = ActiveProc
   , errRef :: !(IORef [Text])
   }
 
+-- | Lifecycle state of the single-use @dyld.mjs@ @main.js@ URL announced by a
+-- @GHCI_BROWSER=1@ session. Because @dyld.mjs@ serves a single browser
+-- WebSocket connection and closes its server without exiting @ghc@ when that
+-- tab reloads, a second claim on an already-claimed URL triggers a clean
+-- session restart so the reloaded tab receives a fresh @dyld.mjs@ endpoint.
+data LiveUrlState
+  = UrlPending
+  | UrlReady !Text
+  | UrlClaimed !Text
+  | UrlRestarting
+  deriving (Show, Eq)
+
+-- | Pure state transition for claiming a @dyld.mjs@ URL from the browser.
+-- Returns @Right url@ when a fresh unclaimed session is handed out, @Left True@
+-- when an already-claimed session must be restarted for a reloaded tab, and
+-- @Left False@ while a fresh session is still starting or restarting.
+stepClaimUrl :: LiveUrlState -> (Either Bool Text, LiveUrlState)
+stepClaimUrl = \case
+  UrlReady url -> (Right url, UrlClaimed url)
+  UrlClaimed _ -> (Left True, UrlRestarting)
+  UrlPending -> (Left False, UrlPending)
+  UrlRestarting -> (Left False, UrlRestarting)
+
 -- | Running GHC Wasm Browser GHCi supervisor handle.
 data GhciSession = GhciSession
   { config :: !GhciConfig
   , activeVar :: !(MVar (Maybe ActiveProc))
   , opLock :: !(MVar ())
   , stoppedVar :: !(TVar Bool)
-  , liveUrlVar :: !(TVar (Maybe Text))
+  , liveUrlVar :: !(TVar LiveUrlState)
   , initScriptPath :: !FilePath
   }
 
@@ -148,9 +176,36 @@ parseGhciMainUrl line =
                 then Just url
                 else Nothing
 
--- | Read the currently active @dyld.mjs@ @main.js@ URL, if ready.
+-- | Inspect the currently active @dyld.mjs@ @main.js@ URL without claiming it.
 getGhciMainUrl :: GhciSession -> IO (Maybe Text)
-getGhciMainUrl sess = readTVarIO sess.liveUrlVar
+getGhciMainUrl sess = do
+  st <- readTVarIO sess.liveUrlVar
+  pure $ case st of
+    UrlReady url -> Just url
+    UrlClaimed url -> Just url
+    UrlPending -> Nothing
+    UrlRestarting -> Nothing
+
+-- | Claim a fresh @dyld.mjs@ @main.js@ URL for a connecting browser tab.
+-- If the current @dyld.mjs@ session was already claimed by an earlier page
+-- load (e.g. before a browser reload), restarts the hung @cabal repl@ process
+-- group in the background and returns 'Nothing' until the fresh session is
+-- ready.
+claimGhciMainUrl :: GhciSession -> IO (Maybe Text)
+claimGhciMainUrl sess = do
+  res <- atomically $ do
+    st <- readTVar sess.liveUrlVar
+    let (out, st') = stepClaimUrl st
+    writeTVar sess.liveUrlVar st'
+    pure out
+  case res of
+    Right url -> pure (Just url)
+    Left True -> do
+      sess.config.callbacks.onStatus
+        "[ghci] Browser reloaded/reconnected; restarting GHCi session..."
+      void (forkIO (restartGhciForReconnect sess))
+      pure Nothing
+    Left False -> pure Nothing
 
 -- | Parse @(libraryNameIfPresent, firstExecutableName)@ from a @.cabal@ file.
 parseCabalComponents :: Text -> (Maybe Text, Maybe Text)
@@ -238,7 +293,7 @@ startGhciSession cfg = do
   activeVar <- newMVar Nothing
   opLock <- newMVar ()
   stoppedVar <- newTVarIO False
-  liveUrlVar <- newTVarIO Nothing
+  liveUrlVar <- newTVarIO UrlPending
   let sess =
         GhciSession
           { config = cfg{assetsDir = absAssets}
@@ -255,7 +310,7 @@ supervisorLoop :: GhciSession -> IO ()
 supervisorLoop sess = do
   stopped <- readTVarIO sess.stoppedVar
   unless stopped $ do
-    atomically (writeTVar sess.liveUrlVar Nothing)
+    atomically (writeTVar sess.liveUrlVar UrlPending)
     mProc <- spawnRepl sess
     case mProc of
       Nothing -> do
@@ -263,9 +318,9 @@ supervisorLoop sess = do
         supervisorLoop sess
       Just ap -> do
         modifyMVar_ sess.activeVar (\_ -> pure (Just ap))
-        -- Wait for child to exit (e.g. browser refresh closed dyld.mjs WS)
+        -- Wait for child to exit (or be terminated on browser reload / config change)
         void (waitForProcess ap.procHandle)
-        atomically (writeTVar sess.liveUrlVar Nothing)
+        atomically (writeTVar sess.liveUrlVar UrlPending)
         modifyMVar_ sess.activeVar $ \case
           Just cur | cur.stdinHandle == ap.stdinHandle -> pure Nothing
           other -> pure other
@@ -310,6 +365,7 @@ spawnRepl sess = do
           , std_in = CreatePipe
           , std_out = CreatePipe
           , std_err = CreatePipe
+          , create_group = True
           }
   cfg.callbacks.onStatus
     ( "[ghci] Starting GHCI_BROWSER=1 on http://"
@@ -360,7 +416,7 @@ pumpStderr sess hErr errRef = loop
         Right line -> do
           let txt = T.pack line
           case parseGhciMainUrl txt of
-            Just url -> atomically (writeTVar sess.liveUrlVar (Just url))
+            Just url -> atomically (writeTVar sess.liveUrlVar (UrlReady url))
             Nothing -> pure ()
           modifyIORef' errRef (txt :)
           hPutStrLn stderr ("[ghci] " <> line)
@@ -390,7 +446,8 @@ pumpStdout sess ap hOut bootedRef = loop
             else do
               let txt = T.pack line
               case parseGhciMainUrl txt of
-                Just url -> atomically (writeTVar sess.liveUrlVar (Just url))
+                Just url ->
+                  atomically (writeTVar sess.liveUrlVar (UrlReady url))
                 Nothing -> pure ()
               modifyIORef' ap.logRef (txt :)
               putStrLn ("[ghci] " <> line)
@@ -453,11 +510,18 @@ reloadGhciSession sess = withMVar sess.opLock $ \_ -> do
 -- | Terminate the current GHCi process (e.g. after @.cabal@ or dependency
 -- changes) so the supervisor starts a clean session and notifies browsers.
 restartGhciSession :: GhciSession -> IO ()
-restartGhciSession sess = withMVar sess.opLock $ \_ -> do
+restartGhciSession sess = do
+  atomically (writeTVar sess.liveUrlVar UrlRestarting)
   sess.config.callbacks.onStatus
     "[ghci] Cabal/project config changed; restarting GHCi session..."
   terminateActive sess
   sess.config.callbacks.onRestarted
+
+-- | Terminate a hung @dyld.mjs@ session when a reloaded browser tab reconnects
+-- (without broadcasting @reload_deck@, which would re-reload the new tab).
+restartGhciForReconnect :: GhciSession -> IO ()
+restartGhciForReconnect sess = do
+  terminateActive sess
 
 -- | Permanently stop the GHCi supervisor and terminate any running child.
 stopGhciSession :: GhciSession -> IO ()
@@ -471,10 +535,12 @@ terminateActive sess = do
   case mAp of
     Nothing -> pure ()
     Just ap -> do
-      sendGhciLine ap ":quit"
       (hClose ap.stdinHandle) `catch` (\(_ :: SomeException) -> pure ())
+      (interruptProcessGroupOf ap.procHandle)
+        `catch` (\(_ :: SomeException) -> pure ())
       (terminateProcess ap.procHandle)
         `catch` (\(_ :: SomeException) -> pure ())
+      void (tryPutMVar ap.readySignal ())
 
 sendGhciLine :: ActiveProc -> String -> IO ()
 sendGhciLine ap line =

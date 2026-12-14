@@ -10,7 +10,12 @@ import Data.Time.Clock (UTCTime (..))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 
-import Slidenotes.Server.Ghci (parseCabalComponents, parseGhciMainUrl)
+import Slidenotes.Server.Ghci
+  ( LiveUrlState (..)
+  , parseCabalComponents
+  , parseGhciMainUrl
+  , stepClaimUrl
+  )
 import Slidenotes.Server.Watcher
   ( FileStamp (..)
   , WatchChange (..)
@@ -71,4 +76,11 @@ test_watcher =
           "Open http://127.0.0.1:51982/main.html or import(\"http://127.0.0.1:51982/main.js\") to boot ghci"
           @?= Just "http://127.0.0.1:51982/main.js"
         parseGhciMainUrl "unrelated log line" @?= Nothing
+    , testCase "stepClaimUrl hands out a fresh URL once and triggers restart on reload" $ do
+        stepClaimUrl UrlPending @?= (Left False, UrlPending)
+        stepClaimUrl (UrlReady "http://127.0.0.1:51982/main.js")
+          @?= (Right "http://127.0.0.1:51982/main.js", UrlClaimed "http://127.0.0.1:51982/main.js")
+        stepClaimUrl (UrlClaimed "http://127.0.0.1:51982/main.js")
+          @?= (Left True, UrlRestarting)
+        stepClaimUrl UrlRestarting @?= (Left False, UrlRestarting)
     ]
