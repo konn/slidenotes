@@ -110,9 +110,7 @@ renderDiagramCanvas w h attrs dia =
           # D.moveTo (D.p2 (w / 2, -(h / 2)))
       pinned :: SlideDiagram
       pinned = D.withEnvelope frameBox dia
-      vbAttr =
-        Svg.ViewBox_ <<- ("0 0 " <> fmtD w <> " " <> fmtD h)
-   in renderDiagramSvg w h (vbAttr : attrs) pinned
+   in renderDiagramSvg w h attrs pinned
 
 -- | Render a @diagrams-lib@ 'SlideDiagram' to strict 'Text'.
 renderDiagramText

@@ -214,7 +214,8 @@ function renderMathIn(root, macrosObj) {
       });
       el.dataset.katexRendered = "1";
     } catch (_err) {
-      // Leave raw TeX visible if KaTeX fails
+      // Restore raw TeX if KaTeX throws a non-ParseError exception
+      el.textContent = tex;
     }
   }
 }
@@ -428,6 +429,13 @@ function findWidgetIndex(el) {
 }
 
 function clientToCanvasPoint(canvasEl, clientX, clientY) {
+  if (typeof canvasEl.getScreenCTM === "function") {
+    const ctm = canvasEl.getScreenCTM();
+    if (ctm) {
+      const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+      return { x: pt.x, y: pt.y };
+    }
+  }
   const rect = canvasEl.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
   const vb = canvasEl.viewBox && canvasEl.viewBox.baseVal;

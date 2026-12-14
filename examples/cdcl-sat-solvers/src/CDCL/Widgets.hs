@@ -487,6 +487,7 @@ buildCutDiagram pal strokePts verdict =
         D.alignedText 0 0.5 "黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)"
           # D.fontSizeL 11
           # D.fc (parseCssColour pal.muted)
+          # D.lw D.none
           # D.moveTo (D.p2 (18, -22))
       edgesDia =
         mconcat
@@ -1098,10 +1099,12 @@ renderCDCLSmallGraph wp frame =
               <> D.text "reason side"
                 # D.fontSizeL 12
                 # D.fc (parseCssColour pal.purple)
+                # D.lw D.none
                 # D.moveTo (D.p2 (58, -124))
               <> D.text "conflict side"
                 # D.fontSizeL 12
                 # D.fc (parseCssColour pal.red)
+                # D.lw D.none
                 # D.moveTo (D.p2 (332, -124))
           else mempty
       nodesDia =
@@ -1168,6 +1171,7 @@ renderSudokuGrid4x4 _wp frame =
              in D.text lbl
                   # D.fontSizeL 16
                   # D.fc fgCol
+                  # D.lw D.none
                   # D.moveTo (D.p2 (cx, -cy))
           | r <- [0 .. 3 :: Int]
           , c <- [0 .. 3 :: Int]
@@ -1259,6 +1263,7 @@ diagCutNode pal isConflictSide isFrontier n =
           # D.fontSizeL 13.5
           # D.bold
           # D.fc txtCol
+          # D.lw D.none
           <> D.circle 18.5
             # D.fc fillCol
             # D.lc strokeCol
@@ -1269,6 +1274,7 @@ diagCutNode pal isConflictSide isFrontier n =
             D.text ("L" <> show n.level)
               # D.fontSizeL 10
               # D.fc (parseCssColour pal.muted)
+              # D.lw D.none
               # D.moveTo (D.p2 (0, -29))
           else mempty
    in (body <> halo <> lvlBadge) # D.moveTo (toDiagPt n.pos)
@@ -1302,6 +1308,7 @@ diagResNode pal mHighlight n =
           # D.fontSizeL 13.5
           # D.bold
           # D.fc txtCol
+          # D.lw D.none
           <> D.circle 18.5
             # D.fc fillCol
             # D.lc strokeCol

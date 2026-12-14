@@ -332,30 +332,37 @@ viewApp :: RuntimeState -> View () () RuntimeState Action
 viewApp st = case st.mode of
   ModePrint _ ->
     H.div_ [HP.id_ "sn-print-root", HP.class_ "sn-print-root"] []
-  ModeOverview ->
-    viewOverview st
   ModePresenter ->
     viewPresenter st
   ModeRemote ->
     viewRemote st
+  ModeOverview ->
+    viewNormalStage st (Just (viewOverview st))
   ModeNormal ->
-    let (lw, lh, scale) =
-          computeStageScale
-            st.manifest.config
-            st.viewportWidth
-            st.viewportHeight
-        stageStyle =
-          "width:"
-            <> fmtPx lw
-            <> ";height:"
-            <> fmtPx lh
-            <> ";transform:scale("
-            <> fmtNum scale
-            <> ");"
-        hudText = formatHudCounter st
-     in H.div_
-          [HP.class_ "sn-viewport"]
-          [ H.div_
+    viewNormalStage st Nothing
+
+viewNormalStage
+  :: RuntimeState
+  -> Maybe (View () () RuntimeState Action)
+  -> View () () RuntimeState Action
+viewNormalStage st mOverlay =
+  let (lw, lh, scale) =
+        computeStageScale
+          st.manifest.config
+          st.viewportWidth
+          st.viewportHeight
+      stageStyle =
+        "width:"
+          <> fmtPx lw
+          <> ";height:"
+          <> fmtPx lh
+          <> ";transform:scale("
+          <> fmtNum scale
+          <> ");"
+      hudText = formatHudCounter st
+   in H.div_
+        [HP.class_ "sn-viewport"]
+        ( [ H.div_
               [ HP.id_ "sn-canvas-frame"
               , HP.class_ "sn-canvas-frame"
               , styleInline_ (ms stageStyle)
@@ -405,6 +412,8 @@ viewApp st = case st.mode of
                   [text "⊞"]
               ]
           ]
+            <> maybe [] (: []) mOverlay
+        )
 
 viewPresenter :: RuntimeState -> View () () RuntimeState Action
 viewPresenter st =

@@ -57,7 +57,7 @@ test_widgets =
             html = renderDerivationTreeWidget wp defaultWidgetFrame
         assertBool "premises rendered" ("sn-deriv-premise" `T.isInfixOf` html)
         assertBool "rule rendered" ("(R-Add)" `T.isInfixOf` html)
-    , testCase "EasingCurve MSF steps deterministically to SVG" $ do
+    , testCase "EasingCurve MSF steps deterministically to SVG with single valid viewBox" $ do
         case lookupWidget "EasingCurve" defaultWidgetRegistry of
           Nothing -> assertBool "EasingCurve registered" False
           Just factory -> do
@@ -66,4 +66,7 @@ test_widgets =
                 f1 = WidgetFrame 1 StepForward 0.25 0.25 400 200 defaultPalette Map.empty []
                 outs = runWidgetFrames msf [f0, f1]
             assertBool "2 SVG outputs" (length outs == 2 && all ("<svg " `T.isInfixOf`) outs)
+            assertBool
+              "viewBox is not duplicated"
+              (all (\o -> "viewBox=\"0.0 0.0 " `T.isInfixOf` o && not ("0.000.0" `T.isInfixOf` o)) outs)
     ]

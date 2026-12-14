@@ -19,9 +19,15 @@
 }
 
 .sn-slide h2 {
+  font-size: 1.4em;
   border-bottom: 2.5px solid var(--sn-accent);
-  padding-bottom: 6px;
-  margin-bottom: 14px;
+  padding-bottom: 5px;
+  margin-top: 0;
+  margin-bottom: 10px;
+}
+
+.sn-slide p {
+  margin: 4px 0 8px;
 }
 
 .sn-slide.section-cover {
@@ -67,10 +73,32 @@
 .sn-slide table.truth-table td {
   border: 1px solid var(--sn-border);
   padding: 3px 6px;
+  text-align: center;
 }
 
 .sn-slide table.truth-table tr.sol-row {
   background: #bbf7d0;
+  font-weight: 700;
+}
+
+.sn-slide table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.68em;
+  line-height: 1.28;
+  margin: 4px 0 8px;
+}
+
+.sn-slide table th,
+.sn-slide table td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 3px 7px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.sn-slide table th {
+  border-bottom: 2px solid var(--sn-border);
   font-weight: 700;
 }
 
@@ -151,8 +179,11 @@
 }
 
 .sn-cdcl-svg {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
+  max-height: 250px;
   height: auto;
+  margin: 0 auto;
   display: block;
 }
 

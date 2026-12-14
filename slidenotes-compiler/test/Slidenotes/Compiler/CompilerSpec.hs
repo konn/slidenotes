@@ -252,6 +252,22 @@ test_compiler =
             assertBool "bullet slide body preserved" ("## DPLL: CDCL Ancestor" `T.isInfixOf` b1)
             assertBool "third slide frontmatter parsed" (fm2 == Just "transition: fade\n")
           _ -> assertFailure "Expected 3 slides"
+    , testCase "lowers inline math inside tables, strong/emph, and definition lists to .sn-math" $ do
+        let md =
+              T.unlines
+                [ "## Table Math"
+                , ""
+                , "| Step | Formula | Trail |"
+                , "|---|---|---|"
+                , "| $\\Decide\\; 1$ | **$\\widebar{1}, 2$** | $\\dec{1}$ |"
+                ]
+        res <- compileDeckText defaultCompileOptions md
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr -> do
+            assertBool "table cell math lowered to sn-math" ("sn-math sn-math-inline" `T.isInfixOf` cr.html)
+            assertBool "Decide macro preserved inside sn-math" ("\\Decide\\; 1" `T.isInfixOf` cr.html)
+            assertBool "no fallback Pandoc math inline span left" (not ("class=\"math inline\"" `T.isInfixOf` cr.html))
     , goldenVsStringDiff
         "golden: welcome.md -> prerendered static HTML"
         (\ref new -> ["diff", "-u", ref, new])

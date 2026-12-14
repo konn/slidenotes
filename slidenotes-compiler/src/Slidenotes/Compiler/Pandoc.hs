@@ -605,8 +605,9 @@ lowerSlideBlocks baseDir slideIdx readerOpts writerOpts policy blocks = do
       :: ListPolicy -> Int -> LowerState -> Block -> IO ([Block], LowerState)
     goBlock pol depth st = \case
       Div (_, cls, _) inner
-        | "notes" `elem` cls ->
-            pure ([], st{notes = st.notes <> inner})
+        | "notes" `elem` cls -> do
+            (inner', st1) <- goBlocks pol depth st inner
+            pure ([], st1{notes = st1.notes <> inner'})
       RawBlock (Format "html") raw
         | Just noteText <- extractHtmlComment raw ->
             case Pandoc.runPure (Pandoc.readMarkdown readerOpts noteText) of
@@ -705,7 +706,120 @@ lowerSlideBlocks baseDir slideIdx readerOpts writerOpts policy blocks = do
       BlockQuote inner -> do
         (inner', st1) <- goBlocks pol depth st inner
         pure ([BlockQuote inner'], st1)
-      other -> pure ([other], st)
+      LineBlock lineInlines -> do
+        let (lines', st1) = lowerLineInlines slideIdx st lineInlines
+        pure ([LineBlock lines'], st1)
+      DefinitionList defs -> do
+        (defs', st1) <- lowerDefList pol depth st defs
+        pure ([DefinitionList defs'], st1)
+      Table attr cap colSpecs thead tbodies tfoot -> do
+        let (attr', st1) = lowerAttrs slideIdx st attr
+        (cap', st2) <- lowerCaption pol depth st1 cap
+        (thead', st3) <- lowerTableHead pol depth st2 thead
+        (tbodies', st4) <- lowerTableBodies pol depth st3 tbodies
+        (tfoot', st5) <- lowerTableFoot pol depth st4 tfoot
+        pure ([Table attr' cap' colSpecs thead' tbodies' tfoot'], st5)
+      Figure attr cap body -> do
+        let (attr', st1) = lowerAttrs slideIdx st attr
+        (cap', st2) <- lowerCaption pol depth st1 cap
+        (body', st3) <- goBlocks pol depth st2 body
+        pure ([Figure attr' cap' body'], st3)
+      HorizontalRule -> pure ([HorizontalRule], st)
+      b@(RawBlock _ _) -> pure ([b], st)
+
+    lowerLineInlines
+      :: Int -> LowerState -> [[Inline]] -> ([[Inline]], LowerState)
+    lowerLineInlines _ st [] = ([], st)
+    lowerLineInlines sIdx st (l : ls) =
+      let (l', st1) = lowerInlines sIdx st l
+          (ls', st2) = lowerLineInlines sIdx st1 ls
+       in (l' : ls', st2)
+
+    lowerDefList
+      :: ListPolicy
+      -> Int
+      -> LowerState
+      -> [([Inline], [[Block]])]
+      -> IO ([([Inline], [[Block]])], LowerState)
+    lowerDefList _ _ st [] = pure ([], st)
+    lowerDefList pol depth st ((termInl, defBlocks) : rest) = do
+      let (term', st1) = lowerInlines slideIdx st termInl
+      (defs', st2) <- lowerBlockGroups pol depth st1 defBlocks
+      (rest', st3) <- lowerDefList pol depth st2 rest
+      pure ((term', defs') : rest', st3)
+
+    lowerBlockGroups
+      :: ListPolicy
+      -> Int
+      -> LowerState
+      -> [[Block]]
+      -> IO ([[Block]], LowerState)
+    lowerBlockGroups _ _ st [] = pure ([], st)
+    lowerBlockGroups pol depth st (bs : more) = do
+      (bs', st1) <- goBlocks pol depth st bs
+      (more', st2) <- lowerBlockGroups pol depth st1 more
+      pure (bs' : more', st2)
+
+    lowerCaption
+      :: ListPolicy -> Int -> LowerState -> Caption -> IO (Caption, LowerState)
+    lowerCaption pol depth st (Caption mShort longBs) = do
+      let (mShort', st1) = case mShort of
+            Nothing -> (Nothing, st)
+            Just s ->
+              let (s', st') = lowerInlines slideIdx st s in (Just s', st')
+      (longBs', st2) <- goBlocks pol depth st1 longBs
+      pure (Caption mShort' longBs', st2)
+
+    lowerTableHead
+      :: ListPolicy
+      -> Int
+      -> LowerState
+      -> TableHead
+      -> IO (TableHead, LowerState)
+    lowerTableHead pol depth st (TableHead attr rows) = do
+      (rows', st1) <- lowerTableRows pol depth st rows
+      pure (TableHead attr rows', st1)
+
+    lowerTableFoot
+      :: ListPolicy
+      -> Int
+      -> LowerState
+      -> TableFoot
+      -> IO (TableFoot, LowerState)
+    lowerTableFoot pol depth st (TableFoot attr rows) = do
+      (rows', st1) <- lowerTableRows pol depth st rows
+      pure (TableFoot attr rows', st1)
+
+    lowerTableBodies
+      :: ListPolicy
+      -> Int
+      -> LowerState
+      -> [TableBody]
+      -> IO ([TableBody], LowerState)
+    lowerTableBodies _ _ st [] = pure ([], st)
+    lowerTableBodies pol depth st (TableBody attr rhc hRows bRows : rest) = do
+      (hRows', st1) <- lowerTableRows pol depth st hRows
+      (bRows', st2) <- lowerTableRows pol depth st1 bRows
+      (rest', st3) <- lowerTableBodies pol depth st2 rest
+      pure (TableBody attr rhc hRows' bRows' : rest', st3)
+
+    lowerTableRows
+      :: ListPolicy -> Int -> LowerState -> [Row] -> IO ([Row], LowerState)
+    lowerTableRows _ _ st [] = pure ([], st)
+    lowerTableRows pol depth st (Row attr cells : rest) = do
+      let (attr', st1) = lowerAttrs slideIdx st attr
+      (cells', st2) <- lowerTableCells pol depth st1 cells
+      (rest', st3) <- lowerTableRows pol depth st2 rest
+      pure (Row attr' cells' : rest', st3)
+
+    lowerTableCells
+      :: ListPolicy -> Int -> LowerState -> [Cell] -> IO ([Cell], LowerState)
+    lowerTableCells _ _ st [] = pure ([], st)
+    lowerTableCells pol depth st (Cell attr align rSpan cSpan bs : rest) = do
+      let (attr', st1) = lowerAttrs slideIdx st attr
+      (bs', st2) <- goBlocks pol depth st1 bs
+      (rest', st3) <- lowerTableCells pol depth st2 rest
+      pure (Cell attr' align rSpan cSpan bs' : rest', st3)
 
     lowerListItems
       :: ListPolicy -> Int -> LowerState -> [[Block]] -> IO ([Text], LowerState)
@@ -1157,6 +1271,24 @@ lowerInline slideIdx st = \case
   Strikeout inner ->
     let (inner', st1) = lowerInlines slideIdx st inner
      in (Strikeout inner', st1)
+  Underline inner ->
+    let (inner', st1) = lowerInlines slideIdx st inner
+     in (Underline inner', st1)
+  Superscript inner ->
+    let (inner', st1) = lowerInlines slideIdx st inner
+     in (Superscript inner', st1)
+  Subscript inner ->
+    let (inner', st1) = lowerInlines slideIdx st inner
+     in (Subscript inner', st1)
+  SmallCaps inner ->
+    let (inner', st1) = lowerInlines slideIdx st inner
+     in (SmallCaps inner', st1)
+  Quoted qt inner ->
+    let (inner', st1) = lowerInlines slideIdx st inner
+     in (Quoted qt inner', st1)
+  Cite cites inner ->
+    let (inner', st1) = lowerInlines slideIdx st inner
+     in (Cite cites inner', st1)
   Link attr inner tgt ->
     let (attr', st1) = lowerAttrs slideIdx st attr
         (inner', st2) = lowerInlines slideIdx st1 inner
