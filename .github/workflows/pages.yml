@@ -30,12 +30,12 @@ jobs:
           cabal-version: 3.14.2.0
           ghc-version: 9.12.4
 
-      - name: Cache GHC Wasm toolchain
+      - name: Restore GHC Wasm toolchain cache
         id: cache-ghc-wasm
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ghc-wasm
-          key: ghc-wasm-9.12-${{ runner.os }}-v1
+          key: ghc-wasm-9.12-${{ runner.os }}-v2
 
       - name: Install GHC Wasm toolchain (9.12)
         if: steps.cache-ghc-wasm.outputs.cache-hit != 'true'
@@ -45,17 +45,30 @@ jobs:
             sudo apt-get install -y zstd
           fi
           curl -fsSL https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta/-/raw/master/bootstrap.sh | FLAVOUR=9.12 sh
+          if [ ! -e "$HOME/.ghc-wasm/wasm32-wasi-ghc/bin/wasm32-wasi-ghc-9.12" ]; then
+            ln -sf wasm32-wasi-ghc "$HOME/.ghc-wasm/wasm32-wasi-ghc/bin/wasm32-wasi-ghc-9.12"
+            ln -sf wasm32-wasi-ghc-pkg "$HOME/.ghc-wasm/wasm32-wasi-ghc/bin/wasm32-wasi-ghc-pkg-9.12"
+          fi
 
-      - name: Expose GHC Wasm toolchain on PATH
+      - name: Save GHC Wasm toolchain cache
+        if: steps.cache-ghc-wasm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ghc-wasm
+          key: ghc-wasm-9.12-${{ runner.os }}-v2
+
+      - name: Expose GHC Wasm binaries on PATH
         run: |
-          source "$HOME/.ghc-wasm/env"
-          echo "$PATH" | tr ':' '\n' >> "$GITHUB_PATH"
-          wasm32-wasi-ghc-9.12 --version
-          node --version
-          wasm-opt --version || true
+          echo "$HOME/.ghc-wasm/wasm32-wasi-ghc/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.ghc-wasm/nodejs/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.ghc-wasm/binaryen/bin" >> "$GITHUB_PATH"
+          "$HOME/.ghc-wasm/wasm32-wasi-ghc/bin/wasm32-wasi-ghc-9.12" --version
+          "$HOME/.ghc-wasm/nodejs/bin/node" --version
+          "$HOME/.ghc-wasm/binaryen/bin/wasm-opt" --version || true
 
-      - name: Cache Cabal store
-        uses: actions/cache@v4
+      - name: Restore Cabal store cache
+        id: cache-cabal-store
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cabal/store
           key: pages-cabal-store-${{ runner.os }}-ghc-9.12.4-${{ hashFiles('cabal*.project', 'cabal.project.freeze', '*/*.cabal', 'examples/*/*.cabal', 'examples/*/cabal*.project') }}
@@ -71,13 +84,18 @@ jobs:
 
       - name: Build core Wasm runtime
         run: |
-          source "$HOME/.ghc-wasm/env"
           cabal run -j4 exe:shake-slidenotes -- build-wasm
 
       - name: Build custom CDCL Wasm runtime
         run: |
-          source "$HOME/.ghc-wasm/env"
           CABAL_JOBS=4 bash examples/cdcl-sat-solvers/build-wasm.sh
+
+      - name: Save Cabal store cache
+        if: steps.cache-cabal-store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cabal/store
+          key: pages-cabal-store-${{ runner.os }}-ghc-9.12.4-${{ hashFiles('cabal*.project', 'cabal.project.freeze', '*/*.cabal', 'examples/*/*.cabal', 'examples/*/cabal*.project') }}
 
       - name: Assemble GitHub Pages showcase site
         run: |
