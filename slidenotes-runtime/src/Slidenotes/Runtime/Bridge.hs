@@ -78,8 +78,8 @@ import Slidenotes.Runtime.Model
 import Slidenotes.Runtime.Overlay (MeasuredOverlay (..), buildOverlaySvg)
 import Slidenotes.Runtime.Widgets
   ( WidgetHostPool
+  , animateSlideWidgets
   , mountSlideWidgets
-  , stepSlideWidgets
   )
 
 -- | Read and decode the inline @\<script id="sn-manifest"\>@ JSON manifest.
@@ -167,7 +167,7 @@ updateSlideStepDom pool themeName macros logicalW logicalH (ClickIndex cIdx) dir
       dirName = ms (renderDir dir)
   void $ bridge # "applyClickStep" $ (cIdx, dirName)
   anchors <- refreshSvgOverlay logicalW logicalH cIdx dir
-  stepSlideWidgets pool themeName macros anchors cIdx dir 0.5
+  animateSlideWidgets pool themeName macros anchors cIdx dir
 
 -- | Measure all slide anchors, render SVG overlay in pure Haskell, return anchors.
 refreshSvgOverlay

@@ -107,18 +107,29 @@ easeSpring t =
             else 1 - exp (-6 * u) * cos (2.5 * pi * u)
 
 -- | Resolve a named easing curve (defaulting to 'easeOutCubic').
+-- Accepts both kebab-case (@"out-cubic"@) and camelCase (@"easeOutCubic"@).
 parseEasing :: Text -> Easing
 parseEasing raw = case T.toLower (T.strip raw) of
   "linear" -> easeLinear
+  "easelinear" -> easeLinear
   "in-quad" -> easeInQuad
+  "easeinquad" -> easeInQuad
   "out-quad" -> easeOutQuad
+  "easeoutquad" -> easeOutQuad
   "in-out-quad" -> easeInOutQuad
+  "easeinoutquad" -> easeInOutQuad
   "in-cubic" -> easeInCubic
+  "easeincubic" -> easeInCubic
   "out-cubic" -> easeOutCubic
+  "easeoutcubic" -> easeOutCubic
   "in-out-cubic" -> easeInOutCubic
+  "easeinoutcubic" -> easeInOutCubic
   "back" -> easeOutBack
   "out-back" -> easeOutBack
+  "easeoutback" -> easeOutBack
   "expo" -> easeOutExpo
   "out-expo" -> easeOutExpo
+  "easeoutexpo" -> easeOutExpo
   "spring" -> easeSpring
+  "easespring" -> easeSpring
   _ -> easeOutCubic

@@ -8,6 +8,7 @@ const syncHandlers = new Set();
 const widgetEventHandlers = new Set();
 let widgetEventsBound = false;
 let activeWidgetDrag = null;
+let activeWidgetRafId = null;
 const lastHoverByWidget = new Map();
 let syncChannel = null;
 let syncSocket = null;
@@ -645,13 +646,40 @@ export function installSnBridge() {
         el.insertBefore(target, el.firstChild);
       }
       target.innerHTML = html || "";
-      let macros = {};
-      try {
-        macros = JSON.parse(macrosJson || "{}");
-      } catch (_e) {
-        macros = {};
+      if (target.querySelector(".sn-math")) {
+        let macros = {};
+        try {
+          macros = JSON.parse(macrosJson || "{}");
+        } catch (_e) {
+          macros = {};
+        }
+        renderMathIn(target, macros);
       }
-      renderMathIn(target, macros);
+    },
+
+    stopWidgetAnimation() {
+      if (activeWidgetRafId !== null) {
+        cancelAnimationFrame(activeWidgetRafId);
+        activeWidgetRafId = null;
+      }
+    },
+
+    startWidgetAnimation(maxMs, onFrame) {
+      this.stopWidgetAnimation();
+      const startTs = performance.now();
+      let prevTs = startTs;
+      const tick = (now) => {
+        activeWidgetRafId = null;
+        const dtSec = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
+        prevTs = now;
+        if (now - startTs >= maxMs) {
+          onFrame(dtSec, true);
+          return;
+        }
+        activeWidgetRafId = requestAnimationFrame(tick);
+        onFrame(dtSec, false);
+      };
+      activeWidgetRafId = requestAnimationFrame(tick);
     },
 
     clearPrintRoot() {

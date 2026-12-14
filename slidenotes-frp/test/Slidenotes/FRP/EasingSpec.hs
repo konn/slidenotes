@@ -38,6 +38,26 @@ test_easing =
               assertBool (name <> " at 1") (abs (f 1 - 1) < 1e-12)
           )
           allEasings
+    , testCase "parseEasing accepts both kebab-case and camelCase names" $ do
+        let pairs =
+              [ ("linear", "easeLinear")
+              , ("in-quad", "easeInQuad")
+              , ("out-quad", "easeOutQuad")
+              , ("in-out-quad", "easeInOutQuad")
+              , ("in-cubic", "easeInCubic")
+              , ("out-cubic", "easeOutCubic")
+              , ("in-out-cubic", "easeInOutCubic")
+              , ("out-back", "easeOutBack")
+              , ("out-expo", "easeOutExpo")
+              , ("spring", "easeSpring")
+              ]
+        mapM_
+          ( \(kebab, camel) ->
+              assertBool
+                (show camel <> " matches " <> show kebab)
+                (abs (parseEasing camel 0.37 - parseEasing kebab 0.37) < 1e-12)
+          )
+          pairs
     , testProperty "easeOutCubic is monotonic on [0, 1]" $ do
         a <- (\n -> fromIntegral n / 1000) <$> gen (Gen.inRange (Range.inclusive (0 :: Int, 1000)))
         b <- (\n -> fromIntegral n / 1000) <$> gen (Gen.inRange (Range.inclusive (0 :: Int, 1000)))

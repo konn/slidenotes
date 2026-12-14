@@ -166,12 +166,16 @@ renderStepTableWidget wp frame = renderHtml $ do
 -- | Live Dunai FRP 'StepCanvas' diagram illustrating smooth forward easing vs.
 -- instant backward/jump snapping along an easing curve, built with @diagrams-lib@.
 easingCurveMSF :: Double -> Easing -> Text -> WidgetMSF SlideDiagram
-easingCurveMSF durSec easeFn easeName =
-  stepValue
-    durSec
-    easeFn
-    (\c -> if c <= 0 then 0 else min 1 (fromIntegral c / 2))
-    `pairWithFrame` render
+easingCurveMSF = easingCurveStepsMSF 2
+
+easingCurveStepsMSF :: Int -> Double -> Easing -> Text -> WidgetMSF SlideDiagram
+easingCurveStepsMSF totalSteps durSec easeFn easeName =
+  let denom = fromIntegral (max 1 totalSteps)
+   in stepValue
+        durSec
+        easeFn
+        (\c -> if c <= 0 then 0 else min 1 (fromIntegral c / denom))
+        `pairWithFrame` render
   where
     render t frame =
       let w = max 240 frame.width
@@ -223,8 +227,10 @@ easingCurveWidget wp =
       easeFn = parseEasing easeName
       durSec =
         fromMaybe 0.65 (Map.lookup "dur" wp.props >>= readMaybe . T.unpack)
+      steps =
+        fromMaybe 2 (Map.lookup "steps" wp.props >>= readMaybe . T.unpack)
       caption = fromMaybe "" (Map.lookup "caption" wp.slots)
-   in easingCurveMSF durSec easeFn easeName
+   in easingCurveStepsMSF steps durSec easeFn easeName
         `pairWithFrame` ( \dia fr ->
                             let w = max 240 fr.width
                                 h = max 140 fr.height
