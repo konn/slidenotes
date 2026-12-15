@@ -59,9 +59,8 @@ import           Numeric                    (showFFloat)
 import           Validation                 (Validation (..), validation)
 
 import Control.Monad.Trans.State.Strict (get, modify')
-import Slidenotes.Core.Geometry         (Point, Point2 (..), angle, distance,
-                                         nearZero, normalize, (*^), (^+^),
-                                         (^-^))
+import Slidenotes.Core.Geometry         (Point, Point2 (..), distance, nearZero,
+                                         normalize, (*^), (^+^), (^-^))
 import Slidenotes.FRP.Scene             (SlideDiagram, SvgFit (..),
                                          SvgOptions (..), canvasMoveTo,
                                          canvasPt, canvasSvgOptions,
@@ -118,6 +117,7 @@ data CutAnalysis = CutAnalysis
 data CutVerdict
   = CutEmpty
   | CutTooShort
+  | CutIncomplete
   | CutInvalid !(NonEmpty CutInvalidReason)
   | CutValid !CutAnalysis
   deriving stock (Show, Eq, Generic)
@@ -202,18 +202,23 @@ presetCut2UIP =
   ]
 
 -- | Judge whether a freehand stroke in the @640x310@ canvas forms a valid
--- conflict cut of the multi-stage implication graph, accumulating all violated
--- cut invariants via the 'Validation' applicative functor over 'DNonEmpty'.
+-- conflict cut of the multi-stage implication graph, using ONLY the drawn
+-- stroke (either a closed/self-intersecting loop or a curve whose endpoints
+-- both reach the outer margin outside all vertices and edges). Returns
+-- 'CutIncomplete' if an open stroke stops inside the graph, and accumulates all
+-- violated cut invariants via 'Validation' over 'DNonEmpty'.
 judgeImplicationCut :: [Point] -> CutVerdict
 judgeImplicationCut pts = case validateStroke pts of
   Left verdict -> verdict
   Right () ->
-    let (splitsConflict, reasonSet, conflictSet) =
-          partitionVertices (buildPartitionPolygon pts)
-     in validation
-          (CutInvalid . DNE.toNonEmpty)
-          (CutValid . analyzeValidCut reasonSet conflictSet)
-          (validatePartition splitsConflict reasonSet conflictSet)
+    case buildPartitionPolygon pts of
+      Nothing -> CutIncomplete
+      Just poly ->
+        let (splitsConflict, reasonSet, conflictSet) = partitionVertices poly
+         in validation
+              (CutInvalid . DNE.toNonEmpty)
+              (CutValid . analyzeValidCut reasonSet conflictSet)
+              (validatePartition splitsConflict reasonSet conflictSet)
 
 validateStroke :: [Point] -> Either CutVerdict ()
 validateStroke [] = Left CutEmpty
@@ -346,51 +351,142 @@ analyzeValidCut reasonSet conflictSet crossing =
         , backjumpLevel = bjLvl
         }
 
-buildPartitionPolygon :: [Point] -> [Point]
+-- | Build a closed partition polygon strictly from the drawn curve without
+-- extrapolating tangent rays into the graph interior:
+--
+--   1. If the stroke forms a closed loop (endpoints within 32px, or a
+--      self-intersecting lasso of perimeter >= 70px), use that exact loop.
+--   2. Otherwise, require BOTH endpoints to reach the outer margin outside all
+--      vertices and edges (@x <= 48@, @x >= 612@, @y <= 36@, or @y >= 262@),
+--      project each endpoint strictly outward to the exterior frame
+--      @[-50, 690] x [-50, 360]@, and close along the exterior perimeter.
+--   3. If either endpoint stops inside the graph interior, return 'Nothing'
+--      ('CutIncomplete').
+buildPartitionPolygon :: [Point] -> Maybe [Point]
 buildPartitionPolygon pts =
   case (pts, reverse pts) of
     (p0 : _, pN : _) ->
       let arcLen = polyArcLength pts
-       in if distance p0 pN < 44 && arcLen > 140
-            then pts
-            else
-              let center = Point 320 155
-                  bigR = 2400
-                  pAfterStart = firstFarPoint p0 18 pts pN
-                  pBeforeEnd = firstFarPoint pN 18 (reverse pts) p0
-                  dirStart = unitOr (p0 ^-^ pAfterStart) (Point 0 (-1))
-                  dirEnd = unitOr (pN ^-^ pBeforeEnd) (Point 0 1)
-                  farStart = p0 ^+^ bigR *^ dirStart
-                  farEnd = pN ^+^ bigR *^ dirEnd
-                  aEnd = atan2 (farEnd.y - center.y) (farEnd.x - center.x)
-                  aStart = atan2 (farStart.y - center.y) (farStart.x - center.x)
-                  delta = normalizePositiveAngle (aStart - aEnd)
-                  steps = 16 :: Int
-                  arcPts =
-                    [ let t = fromIntegral i / fromIntegral steps
-                          ang = aEnd + t * delta
-                       in center ^+^ bigR *^ Point2 (angle ang)
-                    | i <- [1 .. steps - 1]
-                    ]
-               in [farStart] <> pts <> [farEnd] <> arcPts
-    _ -> pts
+       in if distance p0 pN <= 32 && arcLen >= 70
+            then Just pts
+            else case findSelfIntersectionLoop pts of
+              Just loopPts | polyArcLength loopPts >= 70 -> Just loopPts
+              _ -> do
+                (projStart, tStart) <- projectToOuterFrame p0
+                (projEnd, tEnd) <- projectToOuterFrame pN
+                let perimeterCorners = walkOuterFrameClockwise tEnd tStart
+                pure ([projStart] <> pts <> [projEnd] <> perimeterCorners)
+    _ -> Nothing
+
+-- | Test whether a point lies in the outer margin strictly outside the graph's
+-- vertex/edge bounding box @[68, 596] x [46, 244]@.
+isInOuterMargin :: Point -> Bool
+isInOuterMargin p =
+  p.x <= 48 || p.x >= 612 || p.y <= 36 || p.y >= 262
+
+-- | Project an outer-margin endpoint strictly outward onto the exterior frame
+-- @[-50, 690] x [-50, 360]@ together with its clockwise perimeter parameter in
+-- @[0, 4)@ (0..1 top, 1..2 right, 2..3 bottom, 3..4 left). Because the segment
+-- from @p@ to its projection stays entirely outside the graph box, it can
+-- never introduce phantom edge crossings.
+projectToOuterFrame :: Point -> Maybe (Point, Double)
+projectToOuterFrame p
+  | not (isInOuterMargin p) = Nothing
+  | otherwise =
+      let xMin = -50 :: Double
+          xMax = 690 :: Double
+          yMin = -50 :: Double
+          yMax = 360 :: Double
+          wF = xMax - xMin
+          hF = yMax - yMin
+          clampX = max xMin (min xMax p.x)
+          clampY = max yMin (min yMax p.y)
+          -- Pick the nearest exterior side among those whose margin contains p
+          candidates =
+            [ (p.y, (Point clampX yMin, (clampX - xMin) / wF))
+            | p.y <= 36
+            ]
+              <> [ (640 - p.x, (Point xMax clampY, 1 + (clampY - yMin) / hF))
+                 | p.x >= 612
+                 ]
+              <> [ (310 - p.y, (Point clampX yMax, 2 + (xMax - clampX) / wF))
+                 | p.y >= 262
+                 ]
+              <> [ (p.x, (Point xMin clampY, 3 + (yMax - clampY) / hF))
+                 | p.x <= 48
+                 ]
+       in case candidates of
+            []       -> Nothing
+            (c : cs) -> Just (snd (foldl pickCloser c cs))
+  where
+    pickCloser best@(d0, _) cand@(d1, _) = if d1 < d0 then cand else best
+
+-- | Exterior corners of @[-50, 690] x [-50, 360]@ visited when walking
+-- clockwise from perimeter parameter @tFrom@ to @tTo@ (mod 4).
+walkOuterFrameClockwise :: Double -> Double -> [Point]
+walkOuterFrameClockwise tFrom tTo =
+  let corners =
+        [ (1.0, Point 690 (-50))
+        , (2.0, Point 690 360)
+        , (3.0, Point (-50) 360)
+        , (4.0, Point (-50) (-50))
+        ]
+      dist = wrap4 (tTo - tFrom)
+      relCorners =
+        [ (d, pt)
+        | (tc, pt) <- corners
+        , let d = wrap4 (tc - tFrom)
+        , d > 1e-9 && d < dist - 1e-9
+        ]
+   in map snd (sortByFst relCorners)
+  where
+    wrap4 v
+      | v < 0 = wrap4 (v + 4)
+      | v >= 4 = wrap4 (v - 4)
+      | otherwise = v
+
+    sortByFst [] = []
+    sortByFst (x : xs) =
+      sortByFst [y | y <- xs, fst y <= fst x]
+        <> [x]
+        <> sortByFst [y | y <- xs, fst y > fst x]
+
+-- | Detect a self-intersecting lasso loop inside a freehand polyline and
+-- extract its closed sub-polygon.
+findSelfIntersectionLoop :: [Point] -> Maybe [Point]
+findSelfIntersectionLoop pts =
+  let segs = zip [0 :: Int ..] (zip pts (drop 1 pts))
+      hits =
+        [ q : take (j - i) (drop (i + 1) pts)
+        | (i, (a, b)) <- segs
+        , (j, (c, d)) <- segs
+        , j >= i + 2
+        , Just q <- [segmentIntersection a b c d]
+        ]
+   in listToMaybe hits
+
+-- | Strict proper intersection point of two line segments @ab@ and @cd@.
+segmentIntersection :: Point -> Point -> Point -> Point -> Maybe Point
+segmentIntersection a b c d =
+  let r = b ^-^ a
+      s = d ^-^ c
+      denom = cross2 r s
+   in if abs denom < 1e-9
+        then Nothing
+        else
+          let qp = c ^-^ a
+              t = cross2 qp s / denom
+              u = cross2 qp r / denom
+           in if t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6
+                then Just (a ^+^ t *^ r)
+                else Nothing
+  where
+    cross2 u v = u.x * v.y - u.y * v.x
 
 unitOr :: Point -> Point -> Point
 unitOr v fallback
   | nearZero v = fallback
   | otherwise = normalize v
-
-firstFarPoint :: Point -> Double -> [Point] -> Point -> Point
-firstFarPoint origin minDist xs fallback =
-  case dropWhile (\p -> distance origin p < minDist) xs of
-    (p : _) -> p
-    []      -> fallback
-
-normalizePositiveAngle :: Double -> Double
-normalizePositiveAngle a
-  | a <= 0 = a + 2 * pi
-  | a > 2 * pi = a - 2 * pi
-  | otherwise = a
 
 polyArcLength :: [Point] -> Double
 polyArcLength pts = sum (zipWith distance pts (drop 1 pts))
@@ -489,7 +585,7 @@ renderCutDemoHtml pal st = do
       verdict = judgeImplicationCut strokePts
       svgOpts =
         (interactiveSvgOptions 640 310)
-          { fit = SvgFitWidth (Just 250)
+          { fit = SvgFitWidth (Just 232)
           , cssClass = "sn-cdcl-svg sn-cdcl-drawable"
           , ariaLabel = Just "CDCL 含意グラフ カット実験"
           }
@@ -567,6 +663,7 @@ buildCutSvgBody pal strokePts verdict =
           | ca.isAsserting -> pal.purple
           | otherwise -> pal.amber
         CutInvalid _ -> pal.red
+        CutIncomplete -> pal.amber
         _ -> pal.purple
       arrowMarker :: Text -> Text -> Svg.Element
       arrowMarker mid col =
@@ -641,6 +738,22 @@ buildCutSvgBody pal strokePts verdict =
             let ptsTxt =
                   T.unwords
                     [fmtD p.x <> "," <> fmtD p.y | p <- strokePts]
+                openEndMarkers =
+                  case (verdict, strokePts, reverse strokePts) of
+                    (CutIncomplete, p0 : _, pN : _) ->
+                      mconcat
+                        [ Svg.circle_
+                            [ Svg.Cx_ <<- fmtD ep.x
+                            , Svg.Cy_ <<- fmtD ep.y
+                            , Svg.R_ <<- "5"
+                            , Svg.Fill_ <<- pal.bg
+                            , Svg.Stroke_ <<- pal.amber
+                            , Svg.Stroke_width_ <<- "2.5"
+                            ]
+                        | ep <- [p0, pN]
+                        , not (isInOuterMargin ep)
+                        ]
+                    _ -> mempty
              in Svg.polyline_
                   [ Svg.Points_ <<- ptsTxt
                   , Svg.Fill_ <<- "none"
@@ -650,6 +763,7 @@ buildCutSvgBody pal strokePts verdict =
                   , Svg.Stroke_linejoin_ <<- "round"
                   , Svg.Stroke_dasharray_ <<- "8 5"
                   ]
+                  <> openEndMarkers
           _ -> mempty
       renderNode n =
         let isConflictSide = Set.member n.lit conflictSet
@@ -717,6 +831,12 @@ renderCutVerdictCard = \case
   CutTooShort ->
     L.div_ [L.class_ "sn-cdcl-status sn-status-idle"]
       "もう少し長い線を引いてグラフを横断させてください。"
+  CutIncomplete ->
+    L.div_ [L.class_ "sn-cdcl-status sn-status-incomplete"] $ do
+      L.span_ [L.class_ "sn-badge sn-badge-warn"] "… カット未完成"
+      " "
+      L.span_
+        "まだ完成していません。線の両端をグラフの外周（上下左右の枠付近）まで伸ばすか、閉じたループにしてください。"
   CutInvalid (reason :| []) ->
     L.div_ [L.class_ "sn-cdcl-status sn-status-invalid"] $ do
       L.span_ [L.class_ "sn-badge sn-badge-bad"] "✗ カット不成立"
@@ -768,16 +888,16 @@ renderInvalidReason = \case
   CutExcludesDecision lits -> do
     "決定リテラル（"
     commaList (map litHtml lits)
-    "）が衝突側に入ってしまっています。決定頂点は原因側に残してください。"
+    "）が衝突側に入っています（原因側に残す必要あり）。"
   CutHasBackwardEdge edges -> do
-    "衝突側から原因側への逆向き辺（"
+    "衝突側→原因側の逆向き辺（"
     commaList
       [ litHtml u >> " → " >> litHtml v
       | (u, v) <- take 3 edges
       ]
-    "）があります。有向カットではありません。"
+    "）があります。"
   CutNoCrossing ->
-    "原因側と衝突側を跨ぐ辺がありません。グラフの辺を横切るように線を引いてください。"
+    "原因側と衝突側を跨ぐ辺がありません。"
 
 --------------------------------------------------------------------------------
 -- Demo 2: 1-UIP Iterative Resolution Animation (CDCLResolutionDemo)

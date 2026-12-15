@@ -56,8 +56,35 @@ test_cdcl =
           "orientation invariant"
           (judgeImplicationCut presetCutC)
           (judgeImplicationCut (reverse presetCutC))
-    , testCase "Rejects stroke splitting conflict pair 12 and -12" $ do
-        let splitConflict = [Point 510 190, Point 630 190]
+    , testCase "Reports CutIncomplete when open stroke stops inside graph interior" $ do
+        -- Diagonal partial stroke stopping above edge 2 -> -12 (must NOT extrapolate!)
+        let partialDiag = [Point 460 32, Point 390 120, Point 350 198]
+        judgeImplicationCut partialDiag @?= CutIncomplete
+        -- C-shaped open curve stopping below node 9 (must NOT extrapolate to 10 -> -12!)
+        let partialHook = [Point 470 80, Point 390 110, Point 365 180, Point 435 215]
+        judgeImplicationCut partialHook @?= CutIncomplete
+    , testCase "Accepts closed loop around {11, 12, -12} as valid 1-UIP Cut C" $ do
+        let closedLoop =
+              [ Point 515 45
+              , Point 625 45
+              , Point 625 265
+              , Point 515 265
+              , Point 515 45
+              ]
+        case judgeImplicationCut closedLoop of
+          CutValid ca -> do
+            ca.learnedClause @?= [-2, -10]
+            ca.isFirstUIP @?= True
+          other -> fail ("Expected CutValid 1-UIP for closed loop, got: " <> show other)
+    , testCase "Rejects complete stroke splitting conflict pair 12 and -12" $ do
+        -- Closed loop enclosing only vertex 12 (excluding -12)
+        let splitConflict =
+              [ Point 565 110
+              , Point 628 110
+              , Point 628 182
+              , Point 565 182
+              , Point 565 110
+              ]
         case judgeImplicationCut splitConflict of
           CutInvalid reasons ->
             assertBool "reports CutSplitsConflict" (CutSplitsConflict `elem` toList reasons)

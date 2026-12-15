@@ -126,7 +126,7 @@
 .sn-cdcl-widget {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   font-size: 0.78rem;
   user-select: none;
 }
@@ -181,7 +181,7 @@
 .sn-cdcl-svg {
   width: auto;
   max-width: 100%;
-  max-height: 250px;
+  max-height: 232px;
   height: auto;
   margin: 0 auto;
   display: block;
@@ -204,16 +204,23 @@
 }
 
 .sn-cdcl-status {
-  padding: 8px 12px;
+  padding: 6px 10px;
   border-radius: 10px;
   border: 1.5px solid var(--sn-border);
   background: var(--sn-surface);
-  line-height: 1.45;
-  font-size: 0.8rem;
+  line-height: 1.35;
+  font-size: 0.76rem;
+  max-height: 112px;
+  overflow-y: auto;
 }
 
 .sn-cdcl-status.sn-status-valid {
   border-color: var(--sn-accent);
+}
+
+.sn-cdcl-status.sn-status-incomplete {
+  border-color: #d97706;
+  background: rgba(217, 119, 6, 0.08);
 }
 
 .sn-cdcl-status.sn-status-invalid {
@@ -222,14 +229,14 @@
 }
 
 .sn-cdcl-error-list {
-  margin: 4px 0 0 18px;
+  margin: 3px 0 0 16px;
   padding: 0;
-  font-size: 0.78rem;
-  line-height: 1.45;
+  font-size: 0.72rem;
+  line-height: 1.32;
 }
 
 .sn-cdcl-error-list li {
-  margin: 2px 0;
+  margin: 1px 0;
 }
 
 .sn-cdcl-status-row {
