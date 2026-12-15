@@ -203,9 +203,11 @@ presetCut2UIP =
 
 -- | Judge whether a freehand stroke in the @640x310@ canvas forms a valid
 -- conflict cut of the multi-stage implication graph, using ONLY the drawn
--- stroke (either a closed/self-intersecting loop or a curve whose endpoints
--- both reach the outer margin outside all vertices and edges). Returns
--- 'CutIncomplete' if an open stroke stops inside the graph, and accumulates all
+-- stroke: either a closed/self-intersecting loop, or an open curve whose
+-- endpoints both lie in the graph's unbounded exterior face (i.e. each
+-- endpoint has a clear cardinal escape ray to the canvas border that hits no
+-- graph edge, no vertex, and no other stroke segment). Returns 'CutIncomplete'
+-- if an open stroke stops trapped inside the graph, and accumulates all
 -- violated cut invariants via 'Validation' over 'DNonEmpty'.
 judgeImplicationCut :: [Point] -> CutVerdict
 judgeImplicationCut pts = case validateStroke pts of
@@ -356,11 +358,12 @@ analyzeValidCut reasonSet conflictSet crossing =
 --
 --   1. If the stroke forms a closed loop (endpoints within 32px, or a
 --      self-intersecting lasso of perimeter >= 70px), use that exact loop.
---   2. Otherwise, require BOTH endpoints to reach the outer margin outside all
---      vertices and edges (@x <= 48@, @x >= 612@, @y <= 36@, or @y >= 262@),
---      project each endpoint strictly outward to the exterior frame
---      @[-50, 690] x [-50, 360]@, and close along the exterior perimeter.
---   3. If either endpoint stops inside the graph interior, return 'Nothing'
+--   2. Otherwise, check whether BOTH endpoints lie in the graph's unbounded
+--      exterior face by testing for an unobstructed cardinal escape ray
+--      (up/right/down/left) to the exterior frame @[-50, 690] x [-50, 360]@
+--      that intersects zero graph edges, zero vertices, and zero non-incident
+--      stroke segments.
+--   3. If either endpoint is still trapped inside the graph, return 'Nothing'
 --      ('CutIncomplete').
 buildPartitionPolygon :: [Point] -> Maybe [Point]
 buildPartitionPolygon pts =
@@ -372,54 +375,102 @@ buildPartitionPolygon pts =
             else case findSelfIntersectionLoop pts of
               Just loopPts | polyArcLength loopPts >= 70 -> Just loopPts
               _ -> do
-                (projStart, tStart) <- projectToOuterFrame p0
-                (projEnd, tEnd) <- projectToOuterFrame pN
+                let allSegs = zip pts (drop 1 pts)
+                    otherStartSegs = drop 1 allSegs
+                    otherEndSegs = dropLast allSegs
+                (projStart, tStart) <- escapeToOuterFrame p0 otherStartSegs
+                (projEnd, tEnd) <- escapeToOuterFrame pN otherEndSegs
                 let perimeterCorners = walkOuterFrameClockwise tEnd tStart
                 pure ([projStart] <> pts <> [projEnd] <> perimeterCorners)
     _ -> Nothing
 
--- | Test whether a point lies in the outer margin strictly outside the graph's
--- vertex/edge bounding box @[68, 596] x [46, 244]@.
-isInOuterMargin :: Point -> Bool
-isInOuterMargin p =
-  p.x <= 48 || p.x >= 612 || p.y <= 36 || p.y >= 262
+dropLast :: [a] -> [a]
+dropLast []       = []
+dropLast [_]      = []
+dropLast (x : xs) = x : dropLast xs
 
--- | Project an outer-margin endpoint strictly outward onto the exterior frame
--- @[-50, 690] x [-50, 360]@ together with its clockwise perimeter parameter in
--- @[0, 4)@ (0..1 top, 1..2 right, 2..3 bottom, 3..4 left). Because the segment
--- from @p@ to its projection stays entirely outside the graph box, it can
--- never introduce phantom edge crossings.
-projectToOuterFrame :: Point -> Maybe (Point, Double)
-projectToOuterFrame p
-  | not (isInOuterMargin p) = Nothing
-  | otherwise =
-      let xMin = -50 :: Double
-          xMax = 690 :: Double
-          yMin = -50 :: Double
-          yMax = 360 :: Double
-          wF = xMax - xMin
-          hF = yMax - yMin
-          clampX = max xMin (min xMax p.x)
-          clampY = max yMin (min yMax p.y)
-          -- Pick the nearest exterior side among those whose margin contains p
-          candidates =
-            [ (p.y, (Point clampX yMin, (clampX - xMin) / wF))
-            | p.y <= 36
-            ]
-              <> [ (640 - p.x, (Point xMax clampY, 1 + (clampY - yMin) / hF))
-                 | p.x >= 612
-                 ]
-              <> [ (310 - p.y, (Point clampX yMax, 2 + (xMax - clampX) / wF))
-                 | p.y >= 262
-                 ]
-              <> [ (p.x, (Point xMin clampY, 3 + (yMax - clampY) / hF))
-                 | p.x <= 48
-                 ]
-       in case candidates of
-            []       -> Nothing
-            (c : cs) -> Just (snd (foldl pickCloser c cs))
+-- | Full center-to-center segments of the 17 static implication-graph edges,
+-- used for exact exterior-face ray clearance checks.
+multistageEdgeSegments :: [(Point, Point)]
+multistageEdgeSegments =
+  [ (uNode.pos, vNode.pos)
+  | (u, v) <- multistageEdges
+  , Just uNode <- [Map.lookup u multistageNodeMap]
+  , Just vNode <- [Map.lookup v multistageNodeMap]
+  ]
+
+-- | Find the shortest unobstructed cardinal escape ray from an endpoint @p@
+-- to the exterior frame @[-50, 690] x [-50, 360]@ that hits NO graph edge,
+-- NO graph vertex (radius 19px), and NO non-incident segment of the user's
+-- drawn stroke. Returns @(framePoint, clockwisePerimeterParam)@.
+escapeToOuterFrame :: Point -> [(Point, Point)] -> Maybe (Point, Double)
+escapeToOuterFrame p otherStrokeSegs =
+  let xMin = -50 :: Double
+      xMax = 690 :: Double
+      yMin = -50 :: Double
+      yMax = 360 :: Double
+      wF = xMax - xMin
+      hF = yMax - yMin
+      clampX = max xMin (min xMax p.x)
+      clampY = max yMin (min yMax p.y)
+      candidates =
+        [ (p.y - yMin, (Point clampX yMin, (clampX - xMin) / wF))
+        , (xMax - p.x, (Point xMax clampY, 1 + (clampY - yMin) / hF))
+        , (yMax - p.y, (Point clampX yMax, 2 + (xMax - clampX) / wF))
+        , (p.x - xMin, (Point xMin clampY, 3 + (yMax - clampY) / hF))
+        ]
+      clearCandidates =
+        [ cand
+        | cand@(_, (q, _)) <- candidates
+        , rayIsClear p q otherStrokeSegs
+        ]
+   in case clearCandidates of
+        []       -> Nothing
+        (c : cs) -> Just (snd (foldl pickCloser c cs))
   where
     pickCloser best@(d0, _) cand@(d1, _) = if d1 < d0 then cand else best
+
+rayIsClear :: Point -> Point -> [(Point, Point)] -> Bool
+rayIsClear p q otherStrokeSegs =
+  all (\(a, b) -> not (segmentsIntersect p q a b)) multistageEdgeSegments
+    && all (\n -> pointToSegmentDist n.pos p q >= 19.0) multistageNodes
+    && all (\(a, b) -> not (segmentsIntersect p q a b)) otherStrokeSegs
+
+-- | Euclidean distance from point @pt@ to line segment @ab@.
+pointToSegmentDist :: Point -> Point -> Point -> Double
+pointToSegmentDist pt a b =
+  let ab = b ^-^ a
+      lenSq = ab.x * ab.x + ab.y * ab.y
+   in if lenSq < 1e-12
+        then distance pt a
+        else
+          let ap = pt ^-^ a
+              t = max 0 (min 1 ((ap.x * ab.x + ap.y * ab.y) / lenSq))
+              closest = a ^+^ t *^ ab
+           in distance pt closest
+
+-- | Closed segment intersection test (including endpoint / collinear touches
+-- along the segment span).
+segmentsIntersect :: Point -> Point -> Point -> Point -> Bool
+segmentsIntersect a b c d =
+  let r = b ^-^ a
+      s = d ^-^ c
+      denom = cross2 r s
+      qp = c ^-^ a
+   in if abs denom < 1e-9
+        then
+          abs (cross2 qp r) < 1e-6
+            && ( pointToSegmentDist c a b < 1e-6
+                  || pointToSegmentDist d a b < 1e-6
+                  || pointToSegmentDist a c d < 1e-6
+                  || pointToSegmentDist b c d < 1e-6
+               )
+        else
+          let t = cross2 qp s / denom
+              u = cross2 qp r / denom
+           in t >= -1e-6 && t <= 1 + 1e-6 && u >= -1e-6 && u <= 1 + 1e-6
+  where
+    cross2 u v = u.x * v.y - u.y * v.x
 
 -- | Exterior corners of @[-50, 690] x [-50, 360]@ visited when walking
 -- clockwise from perimeter parameter @tFrom@ to @tTo@ (mod 4).
@@ -741,18 +792,24 @@ buildCutSvgBody pal strokePts verdict =
                 openEndMarkers =
                   case (verdict, strokePts, reverse strokePts) of
                     (CutIncomplete, p0 : _, pN : _) ->
-                      mconcat
-                        [ Svg.circle_
-                            [ Svg.Cx_ <<- fmtD ep.x
-                            , Svg.Cy_ <<- fmtD ep.y
-                            , Svg.R_ <<- "5"
-                            , Svg.Fill_ <<- pal.bg
-                            , Svg.Stroke_ <<- pal.amber
-                            , Svg.Stroke_width_ <<- "2.5"
+                      let allSegs = zip strokePts (drop 1 strokePts)
+                          trappedPts =
+                            [ ep
+                            | (ep, otherSegs) <-
+                                [(p0, drop 1 allSegs), (pN, dropLast allSegs)]
+                            , escapeToOuterFrame ep otherSegs == Nothing
                             ]
-                        | ep <- [p0, pN]
-                        , not (isInOuterMargin ep)
-                        ]
+                       in mconcat
+                            [ Svg.circle_
+                                [ Svg.Cx_ <<- fmtD ep.x
+                                , Svg.Cy_ <<- fmtD ep.y
+                                , Svg.R_ <<- "5"
+                                , Svg.Fill_ <<- pal.bg
+                                , Svg.Stroke_ <<- pal.amber
+                                , Svg.Stroke_width_ <<- "2.5"
+                                ]
+                            | ep <- trappedPts
+                            ]
                     _ -> mempty
              in Svg.polyline_
                   [ Svg.Points_ <<- ptsTxt
@@ -836,7 +893,7 @@ renderCutVerdictCard = \case
       L.span_ [L.class_ "sn-badge sn-badge-warn"] "… カット未完成"
       " "
       L.span_
-        "まだ完成していません。線の両端をグラフの外周（上下左右の枠付近）まで伸ばすか、閉じたループにしてください。"
+        "まだ完成していません。線の両端がグラフの外側（辺・頂点の外）へ抜けるまで伸ばすか、閉じたループにしてください。"
   CutInvalid (reason :| []) ->
     L.div_ [L.class_ "sn-cdcl-status sn-status-invalid"] $ do
       L.span_ [L.class_ "sn-badge sn-badge-bad"] "✗ カット不成立"

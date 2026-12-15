@@ -56,6 +56,15 @@ test_cdcl =
           "orientation invariant"
           (judgeImplicationCut presetCutC)
           (judgeImplicationCut (reverse presetCutC))
+    , testCase "Accepts vertical 2-UIP cut starting in clear exterior space above 7->8 (y=48)" $ do
+        -- Starting at (352, 48) is strictly above all edges/vertices at x=352,
+        -- even though node 1 sits at y=46 on the far left!
+        let natural2UIP = [Point 352 48, Point 358 140, Point 356 296]
+        case judgeImplicationCut natural2UIP of
+          CutValid ca -> do
+            ca.learnedClause @?= [-2, -7]
+            ca.uipLiteral @?= Just 7
+          other -> fail ("Expected CutValid 2-UIP, got: " <> show other)
     , testCase "Reports CutIncomplete when open stroke stops inside graph interior" $ do
         -- Diagonal partial stroke stopping above edge 2 -> -12 (must NOT extrapolate!)
         let partialDiag = [Point 460 32, Point 390 120, Point 350 198]
