@@ -352,7 +352,7 @@ compileOneSlide
                     slidePolicy
                     blocks0
                 let clicksTotal = fromMaybe clicksAuto fm.clicks
-                    mTitle = fm.title `orElse` extractFirstHeading blocks1
+                    mTitle = fm.title `orElse` extractFirstHeading blocks0
                     layout = fromMaybe "default" fm.layout
                     renderBlocks bs =
                       case Pandoc.runPure
@@ -1501,9 +1501,17 @@ lowerCodeBlock slideIdx st attr@(ident, cls, kvs) code =
         <> "</code></pre>"
 
 extractFirstHeading :: [Block] -> Maybe Text
-extractFirstHeading [] = Nothing
-extractFirstHeading (Header 1 _ inlines : _) = Just (plainInlines inlines)
-extractFirstHeading (_ : bs) = extractFirstHeading bs
+extractFirstHeading = go
+  where
+    go [] = Nothing
+    go (Header lvl _ inlines : rest)
+      | lvl >= 1 && lvl <= 6 =
+          let t = T.strip (plainInlines inlines)
+           in if T.null t then go rest else Just t
+    go (Div (_, cls, _) inner : rest)
+      | "notes" `elem` cls || "fragment" `elem` cls = go rest
+      | otherwise = go inner `orElse` go rest
+    go (_ : rest) = go rest
 
 plainInlines :: [Inline] -> Text
 plainInlines = T.concat . map go
@@ -1514,10 +1522,16 @@ plainInlines = T.concat . map go
       SoftBreak -> " "
       LineBreak -> " "
       Emph xs -> plainInlines xs
+      Underline xs -> plainInlines xs
       Strong xs -> plainInlines xs
+      Strikeout xs -> plainInlines xs
+      Superscript xs -> plainInlines xs
+      Subscript xs -> plainInlines xs
+      SmallCaps xs -> plainInlines xs
+      Quoted _ xs -> plainInlines xs
       Code _ t -> t
       Span _ xs -> plainInlines xs
-      Math _ t -> t
+      Math _ t -> T.strip (T.replace "\\times" "×" t)
       Link _ xs _ -> plainInlines xs
       _ -> ""
 

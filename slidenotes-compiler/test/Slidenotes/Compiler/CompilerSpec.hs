@@ -203,6 +203,32 @@ test_compiler =
                 assertBool "fragment template emitted" ("id=\"sn-frag-side-note\"" `T.isInfixOf` cr.html)
                 assertBool "notes template emitted" ("sn-notes-template" `T.isInfixOf` cr.html)
               _ -> assertFailure "Expected 1 slide"
+    , testCase "extracts slide titles from h1, h2, h3, and div-wrapped headings" $ do
+        let md =
+              T.unlines
+                [ "# Cover Section"
+                , ""
+                , "---"
+                , ""
+                , "## Normal Content Slide"
+                , ""
+                , "Body text."
+                , ""
+                , "---"
+                , ""
+                , "::: {.compact}"
+                , "### Sub-Heading Slide"
+                , ":::"
+                ]
+        res <- compileDeckText defaultCompileOptions md
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr ->
+            map (.title) cr.manifest.slides
+              @?= [ Just "Cover Section"
+                  , Just "Normal Content Slide"
+                  , Just "Sub-Heading Slide"
+                  ]
     , testCase "lowers .columns, .pin, and TikZ-style .connect / .ring overlays" $ do
         let md =
               T.unlines
