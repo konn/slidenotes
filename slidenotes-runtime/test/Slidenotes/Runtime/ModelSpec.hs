@@ -146,10 +146,10 @@ test_runtime_model =
         assertBool "clamps out-of-range step" (parseHighlightStepLines "all|2" 9 == Just (Set.singleton 2))
     , testCase "default swipe, tap, click, and configurable double-tap gestures resolve cleanly" $ do
         -- Default 4-way swipes
-        resolveSwipeAction defaultShortcutConfig 80 10 @?= Just ActNextStep
-        resolveSwipeAction defaultShortcutConfig (-80) 10 @?= Just ActPrevStep
-        resolveSwipeAction defaultShortcutConfig 8 (-75) @?= Just ActSlideStart
-        resolveSwipeAction defaultShortcutConfig (-6) 75 @?= Just ActSlideEnd
+        resolveSwipeAction defaultShortcutConfig (-80) 10 @?= Just ActNextStep
+        resolveSwipeAction defaultShortcutConfig 80 10 @?= Just ActPrevStep
+        resolveSwipeAction defaultShortcutConfig (-6) 75 @?= Just ActSlideStart
+        resolveSwipeAction defaultShortcutConfig 8 (-75) @?= Just ActSlideEnd
         resolveSwipeAction defaultShortcutConfig 20 (-30) @?= Nothing
         -- Default taps & clicks (center -> next, left -> prev)
         (decodeGestureEvent "tap" "0.5" >>= resolveGesture defaultShortcutConfig)

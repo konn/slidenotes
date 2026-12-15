@@ -612,16 +612,16 @@ defaultShortcutConfig =
     , bindings =
         Map.fromList
           [ ( ActNextStep
-            , ["ArrowRight", "Space", "TapCenter", "ClickCenter", "SwipeRight"]
+            , ["ArrowRight", "Space", "TapCenter", "ClickCenter", "SwipeLeft"]
             )
           , ( ActPrevStep
-            , ["ArrowLeft", "TapLeft", "ClickLeft", "SwipeLeft"]
+            , ["ArrowLeft", "TapLeft", "ClickLeft", "SwipeRight"]
             )
           , ( ActSlideStart
-            , ["ArrowUp", "PageUp", "SwipeUp"]
+            , ["ArrowUp", "PageUp", "SwipeDown"]
             )
           , ( ActSlideEnd
-            , ["ArrowDown", "PageDown", "SwipeDown"]
+            , ["ArrowDown", "PageDown", "SwipeUp"]
             )
           , (ActFirstSlide, ["Home"])
           , (ActLastSlide, ["End"])

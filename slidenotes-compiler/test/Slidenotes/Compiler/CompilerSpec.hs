@@ -67,7 +67,7 @@ test_compiler =
                 , ""
                 , "[shortcuts.bindings]"
                 , "toggle_overview = [\"o\", \"DoubleTapCenter\"]"
-                , "prev_step = [\"ArrowLeft\", \"SwipeRight\"]"
+                , "prev_step = [\"ArrowLeft\", \"SwipeLeft\"]"
                 ]
         case parseTomlConfig toml of
           Left err -> assertFailure (T.unpack err)
@@ -85,11 +85,11 @@ test_compiler =
             Map.lookup ActToggleOverview cfg.shortcuts.bindings
               @?= Just ["o", "DoubleTapCenter"]
             Map.lookup ActPrevStep cfg.shortcuts.bindings
-              @?= Just ["ArrowLeft", "SwipeRight"]
+              @?= Just ["ArrowLeft", "SwipeLeft"]
             assertBool
-              "reassigned SwipeRight pruned from default next_step"
+              "reassigned SwipeLeft pruned from default next_step"
               ( not
-                  ( "SwipeRight"
+                  ( "SwipeLeft"
                       `elem` Map.findWithDefault [] ActNextStep cfg.shortcuts.bindings
                   )
               )
