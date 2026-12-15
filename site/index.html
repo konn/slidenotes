@@ -235,9 +235,87 @@
         color: var(--accent);
         text-decoration: none;
       }
+
+      /* Classic "Fork me on GitHub" top-right corner ribbon */
+      .github-ribbon-wrap {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: 150px;
+        height: 150px;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 100;
+      }
+
+      .github-ribbon {
+        position: absolute;
+        top: 34px;
+        right: -46px;
+        width: 210px;
+        padding: 7px 0;
+        text-align: center;
+        text-decoration: none;
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: #ffffff;
+        background: linear-gradient(135deg, #5b3df5 0%, #0d9488 100%);
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28);
+        transform: rotate(45deg);
+        pointer-events: auto;
+        transition: filter 0.15s ease, box-shadow 0.15s ease;
+      }
+
+      .github-ribbon::before,
+      .github-ribbon::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 1px;
+        border-top: 1px dashed rgba(255, 255, 255, 0.55);
+      }
+
+      .github-ribbon::before {
+        top: 3px;
+      }
+
+      .github-ribbon::after {
+        bottom: 3px;
+      }
+
+      .github-ribbon:hover {
+        filter: brightness(1.08);
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.36);
+      }
+
+      @media (max-width: 600px) {
+        .github-ribbon-wrap {
+          width: 118px;
+          height: 118px;
+        }
+        .github-ribbon {
+          top: 24px;
+          right: -52px;
+          width: 184px;
+          padding: 5px 0;
+          font-size: 0.68rem;
+        }
+      }
     </style>
   </head>
   <body>
+    <div class="github-ribbon-wrap">
+      <a
+        class="github-ribbon"
+        href="https://github.com/konn/slidenotes"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Fork me on GitHub"
+        >Fork me on GitHub</a
+      >
+    </div>
     <main class="wrap">
       <header>
         <picture>
@@ -274,7 +352,7 @@
         <a class="card" href="./showcase/">
           <div>
             <div class="badges">
-              <span class="badge blue">Core Runtime Wasm</span>
+              <span class="badge purple">Custom Haskell/Wasm Widgets</span>
               <span class="badge green">Markdown-First</span>
             </div>
             <h2>slidenotes Feature Showcase</h2>
@@ -318,13 +396,16 @@
       <section class="keys" aria-label="Keyboard and Touch Controls">
         <h3>Keyboard &amp; Touch Controls inside Every Deck</h3>
         <div class="key-grid">
-          <span><kbd>&rarr;</kbd> / <kbd>Space</kbd> / Swipe &larr;&uarr; Next step</span>
-          <span><kbd>&larr;</kbd> / <kbd>Shift+Space</kbd> / Swipe &rarr;&darr; Previous step</span>
+          <span><kbd>&rarr;</kbd> / <kbd>Space</kbd> / Tap Center / Swipe &rarr; Next step</span>
+          <span><kbd>&larr;</kbd> / Tap Left / Swipe &larr; Previous step</span>
+          <span><kbd>&uarr;</kbd> / <kbd>&darr;</kbd> / <kbd>PgUp</kbd> / <kbd>PgDn</kbd> Slide start / end</span>
+          <span><kbd>Home</kbd> / <kbd>End</kbd> First / last slide</span>
+          <span><kbd>f</kbd> Fullscreen</span>
           <span><kbd>o</kbd> Slide overview</span>
-          <span><kbd>p</kbd> Presenter view</span>
+          <span><kbd>s</kbd> Presenter view</span>
           <span><kbd>l</kbd> Laser pointer</span>
-          <span><kbd>d</kbd> Draw ink</span>
-          <span><kbd>Shift+d</kbd> Clear ink</span>
+          <span><kbd>p</kbd> Draw pen</span>
+          <span><kbd>Shift+p</kbd> Clear ink</span>
         </div>
       </section>
 
