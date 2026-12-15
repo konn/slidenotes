@@ -29,10 +29,15 @@ module CDCL.Widgets
   )
 where
 
-import           Control.Monad              (unless, when)
+import           Control.Monad              (when)
 import           Data.Colour                (Colour)
 import           Data.Colour.SRGB           (sRGB24)
+import           Data.DList.DNonEmpty       (DNonEmpty)
+import qualified Data.DList.DNonEmpty       as DNE
+import           Data.Either.Validation     (Validation (..))
+import           Data.Foldable              (toList)
 import           Data.List                  (intersperse)
+import           Data.List.NonEmpty         (NonEmpty (..))
 import           Data.Map.Strict            (Map)
 import qualified Data.Map.Strict            as Map
 import           Data.MonadicStreamFunction (arr)
@@ -57,10 +62,10 @@ import Slidenotes.Core.Geometry         (Point, Point2 (..), angle, distance,
 import Slidenotes.FRP.Scene             (SlideDiagram, SvgFit (..),
                                          SvgOptions (..), canvasMoveTo,
                                          canvasPt, canvasSvgOptions,
-                                         diagramAlignedText, diagramText,
-                                         interactiveSvgOptions, parseCssColour,
-                                         renderDiagram, renderDiagramHtml,
-                                         renderHtml, svgCanvasElement,
+                                         diagramText, interactiveSvgOptions,
+                                         parseCssColour, renderDiagram,
+                                         renderDiagramHtml, renderHtml,
+                                         svgCanvasElement, svgCanvasHtml,
                                          svgToHtml)
 import Slidenotes.FRP.StepCanvas        (statefulWidget)
 import Slidenotes.FRP.Types             (ThemePalette (..), WidgetEvent (..),
@@ -105,11 +110,12 @@ data CutAnalysis = CutAnalysis
   }
   deriving stock (Show, Eq, Generic)
 
--- | Verdict produced by 'judgeImplicationCut'.
+-- | Verdict produced by 'judgeImplicationCut'. Invalid cuts accumulate all
+-- violated cut conditions in a 'NonEmpty' list via 'Validation' + 'DNonEmpty'.
 data CutVerdict
   = CutEmpty
   | CutTooShort
-  | CutInvalid !CutInvalidReason
+  | CutInvalid !(NonEmpty CutInvalidReason)
   | CutValid !CutAnalysis
   deriving stock (Show, Eq, Generic)
 
@@ -193,14 +199,17 @@ presetCut2UIP =
   ]
 
 -- | Judge whether a freehand stroke in the @640x310@ canvas forms a valid
--- conflict cut of the multi-stage implication graph, returning its frontier,
--- learned clause, UIP classification, and backjump level.
+-- conflict cut of the multi-stage implication graph, accumulating all violated
+-- cut invariants via the 'Validation' applicative functor over 'DNonEmpty'.
 judgeImplicationCut :: [Point] -> CutVerdict
-judgeImplicationCut pts = either id CutValid $ do
-  validateStroke pts
-  (reasonSet, conflictSet) <- partitionVertices (buildPartitionPolygon pts)
-  crossing <- validatePartition reasonSet conflictSet
-  pure (analyzeValidCut reasonSet conflictSet crossing)
+judgeImplicationCut pts = case validateStroke pts of
+  Left verdict -> verdict
+  Right () ->
+    let (splitsConflict, reasonSet, conflictSet) =
+          partitionVertices (buildPartitionPolygon pts)
+     in case validatePartition splitsConflict reasonSet conflictSet of
+          Failure errs     -> CutInvalid (DNE.toNonEmpty errs)
+          Success crossing -> CutValid (analyzeValidCut reasonSet conflictSet crossing)
 
 validateStroke :: [Point] -> Either CutVerdict ()
 validateStroke [] = Left CutEmpty
@@ -208,14 +217,14 @@ validateStroke [_] = Left CutTooShort
 validateStroke pts =
   when (polyArcLength pts < 24) (Left CutTooShort)
 
-partitionVertices :: [Point] -> Either CutVerdict (Set Int, Set Int)
-partitionVertices poly = do
+partitionVertices :: [Point] -> (Bool, Set Int, Set Int)
+partitionVertices poly =
   let sideOf = pointInPolygon poly
       side12 = maybe False (sideOf . (.pos)) (Map.lookup 12 multistageNodeMap)
       sideNeg12 =
         maybe False (sideOf . (.pos)) (Map.lookup (-12) multistageNodeMap)
-  when (side12 /= sideNeg12) (Left (CutInvalid CutSplitsConflict))
-  let conflictSet =
+      splitsConflict = side12 /= sideNeg12
+      conflictSet =
         Set.fromList
           [ n.lit
           | n <- multistageNodes
@@ -227,16 +236,30 @@ partitionVertices poly = do
           | n <- multistageNodes
           , not (Set.member n.lit conflictSet)
           ]
-  pure (reasonSet, conflictSet)
+   in (splitsConflict, reasonSet, conflictSet)
 
--- | Independent partition validity checks composed via @ApplicativeDo@.
-validatePartition :: Set Int -> Set Int -> Either CutVerdict [(Int, Int)]
-validatePartition reasonSet conflictSet = do
+-- | Independent partition validity checks composed via @ApplicativeDo@ over
+-- @Validation (DNonEmpty CutInvalidReason)@ so every violation is collected.
+validatePartition
+  :: Bool
+  -> Set Int
+  -> Set Int
+  -> Validation (DNonEmpty CutInvalidReason) [(Int, Int)]
+validatePartition splitsConflict reasonSet conflictSet = do
+  validateConflictTogether splitsConflict
   validateNoExcludedDecisions conflictSet
   validateNoBackwardEdges reasonSet conflictSet
-  validateCrossingEdges reasonSet conflictSet
+  crossing <- validateCrossingEdges reasonSet conflictSet
+  pure crossing
 
-validateNoExcludedDecisions :: Set Int -> Either CutVerdict ()
+validateConflictTogether :: Bool -> Validation (DNonEmpty CutInvalidReason) ()
+validateConflictTogether splitsConflict =
+  if splitsConflict
+    then Failure (DNE.singleton CutSplitsConflict)
+    else Success ()
+
+validateNoExcludedDecisions
+  :: Set Int -> Validation (DNonEmpty CutInvalidReason) ()
 validateNoExcludedDecisions conflictSet =
   let excluded =
         [ n.lit
@@ -244,9 +267,12 @@ validateNoExcludedDecisions conflictSet =
         , n.isDecision
         , Set.member n.lit conflictSet
         ]
-   in unless (null excluded) (Left (CutInvalid (CutExcludesDecision excluded)))
+   in if null excluded
+        then Success ()
+        else Failure (DNE.singleton (CutExcludesDecision excluded))
 
-validateNoBackwardEdges :: Set Int -> Set Int -> Either CutVerdict ()
+validateNoBackwardEdges
+  :: Set Int -> Set Int -> Validation (DNonEmpty CutInvalidReason) ()
 validateNoBackwardEdges reasonSet conflictSet =
   let backward =
         [ (u, v)
@@ -254,9 +280,12 @@ validateNoBackwardEdges reasonSet conflictSet =
         , Set.member u conflictSet
         , Set.member v reasonSet
         ]
-   in unless (null backward) (Left (CutInvalid (CutHasBackwardEdge backward)))
+   in if null backward
+        then Success ()
+        else Failure (DNE.singleton (CutHasBackwardEdge backward))
 
-validateCrossingEdges :: Set Int -> Set Int -> Either CutVerdict [(Int, Int)]
+validateCrossingEdges
+  :: Set Int -> Set Int -> Validation (DNonEmpty CutInvalidReason) [(Int, Int)]
 validateCrossingEdges reasonSet conflictSet =
   let crossing =
         [ (u, v)
@@ -265,8 +294,8 @@ validateCrossingEdges reasonSet conflictSet =
         , Set.member v conflictSet
         ]
    in if null crossing
-        then Left (CutInvalid CutNoCrossing)
-        else Right crossing
+        then Failure (DNE.singleton CutNoCrossing)
+        else Success crossing
 
 analyzeValidCut :: Set Int -> Set Int -> [(Int, Int)] -> CutAnalysis
 analyzeValidCut reasonSet conflictSet crossing =
@@ -381,14 +410,14 @@ pointInPolygon poly@(pFirst : _) pt =
 --------------------------------------------------------------------------------
 
 data CutDemoState = CutDemoState
-  { stroke       :: ![Point]
+  { revStroke    :: ![Point]
   , drawing      :: !Bool
   , activePreset :: !(Maybe Text)
   }
   deriving stock (Show, Eq)
 
--- | Interactive freehand implication-graph Cut playground built with
--- @diagrams-lib@ + @diagrams-svg@ + @lucid2@.
+-- | Interactive freehand implication-graph Cut playground built with typed
+-- @svg-builder@ (for low-latency 60fps pointer dragging in Wasm) + @lucid2@.
 cdclCutDemoMSF :: WidgetProps -> WidgetMSF Text
 cdclCutDemoMSF wp =
   let initialPreset = Map.lookup "preset" wp.props
@@ -400,7 +429,7 @@ cdclCutDemoMSF wp =
         _           -> presetCutC
       initSt =
         CutDemoState
-          { stroke = initStroke
+          { revStroke = reverse initStroke
           , drawing = False
           , activePreset = case initialPreset of
               Nothing -> Just "C"
@@ -414,29 +443,28 @@ cdclCutDemoMSF wp =
 applyCutEvent :: CutDemoState -> WidgetEvent -> CutDemoState
 applyCutEvent st = \case
   WEPointerDown p ->
-    CutDemoState{stroke = [p], drawing = True, activePreset = Nothing}
+    CutDemoState{revStroke = [p], drawing = True, activePreset = Nothing}
   WEPointerMove p
     | st.drawing ->
-        let nextStroke = case reverse st.stroke of
-              (lastP : _) | distance lastP p < 4 -> st.stroke
-              _                                  -> st.stroke <> [p]
-         in st{stroke = nextStroke}
+        case st.revStroke of
+          (lastP : _) | distance lastP p < 4 -> st
+          _                                  -> st{revStroke = p : st.revStroke}
     | otherwise -> st
   WEPointerUp ->
     st{drawing = False}
   WEAction act -> case act of
-    "preset-A"    -> CutDemoState presetCutA False (Just "A")
-    "preset-B"    -> CutDemoState presetCutB False (Just "B")
-    "preset-C"    -> CutDemoState presetCutC False (Just "C")
-    "preset-2UIP" -> CutDemoState presetCut2UIP False (Just "2UIP")
+    "preset-A"    -> CutDemoState (reverse presetCutA) False (Just "A")
+    "preset-B"    -> CutDemoState (reverse presetCutB) False (Just "B")
+    "preset-C"    -> CutDemoState (reverse presetCutC) False (Just "C")
+    "preset-2UIP" -> CutDemoState (reverse presetCut2UIP) False (Just "2UIP")
     "clear"       -> CutDemoState [] False Nothing
     _             -> st
   WEHover _ -> st
 
 renderCutDemoHtml :: ThemePalette -> CutDemoState -> Html ()
 renderCutDemoHtml pal st = do
-  let verdict = judgeImplicationCut st.stroke
-      dia = buildCutDiagram pal st.stroke verdict
+  let strokePts = reverse st.revStroke
+      verdict = judgeImplicationCut strokePts
       svgOpts =
         (interactiveSvgOptions 640 310)
           { fit = SvgFitWidth (Just 250)
@@ -457,7 +485,7 @@ renderCutDemoHtml pal st = do
           , makeAttributes "data-sn-action" "clear"
           ]
           "クリア"
-    renderDiagramHtml svgOpts dia
+    svgCanvasHtml svgOpts (buildCutSvgBody pal strokePts verdict)
     renderCutVerdictCard verdict
   where
     presetBtn :: Text -> Text -> Html ()
@@ -471,8 +499,31 @@ renderCutDemoHtml pal st = do
             ]
             (L.toHtml lbl)
 
-buildCutDiagram :: ThemePalette -> [Point] -> CutVerdict -> SlideDiagram
-buildCutDiagram pal strokePts verdict =
+-- | Precomputed trimmed endpoints for the 17 static implication-graph edges
+-- so interactive dragging avoids redundant geometry work per frame.
+data CutEdgeGeom = CutEdgeGeom
+  { edgeKey :: !(Int, Int)
+  , startPt :: !Point
+  , endPt   :: !Point
+  }
+
+multistageEdgeGeoms :: [CutEdgeGeom]
+multistageEdgeGeoms =
+  [ let p0 = uNode.pos
+        p1 = vNode.pos
+        dir = unitOr (p1 ^-^ p0) (Point 1 0)
+     in CutEdgeGeom
+          { edgeKey = e
+          , startPt = p0 ^+^ 20 *^ dir
+          , endPt = p1 ^-^ 22 *^ dir
+          }
+  | e@(u, v) <- multistageEdges
+  , Just uNode <- [Map.lookup u multistageNodeMap]
+  , Just vNode <- [Map.lookup v multistageNodeMap]
+  ]
+
+buildCutSvgBody :: ThemePalette -> [Point] -> CutVerdict -> Svg.Element
+buildCutSvgBody pal strokePts verdict =
   let (conflictSet, frontierSet, crossingSet, backwardSet) = case verdict of
         CutValid ca ->
           ( Set.fromList ca.conflictNodes
@@ -480,57 +531,161 @@ buildCutDiagram pal strokePts verdict =
           , Set.fromList ca.crossingEdges
           , Set.empty
           )
-        CutInvalid (CutHasBackwardEdge bads) ->
-          (Set.empty, Set.empty, Set.empty, Set.fromList bads)
+        CutInvalid reasons ->
+          let bads =
+                [ e
+                | CutHasBackwardEdge es <- toList reasons
+                , e <- es
+                ]
+           in (Set.empty, Set.empty, Set.empty, Set.fromList bads)
         _ -> (Set.empty, Set.empty, Set.empty, Set.empty)
       strokeCol = case verdict of
         CutValid ca
-          | ca.isFirstUIP -> parseCssColour pal.green
-          | ca.isAsserting -> parseCssColour pal.purple
-          | otherwise -> parseCssColour pal.amber
-        CutInvalid _ -> parseCssColour pal.red
-        _ -> parseCssColour pal.purple
+          | ca.isFirstUIP -> pal.green
+          | ca.isAsserting -> pal.purple
+          | otherwise -> pal.amber
+        CutInvalid _ -> pal.red
+        _ -> pal.purple
+      arrowMarker :: Text -> Text -> Svg.Element
+      arrowMarker mid col =
+        Svg.marker_
+          [ Svg.Id_ <<- mid
+          , Svg.ViewBox_ <<- "0 0 10 10"
+          , Svg.RefX_ <<- "8.5"
+          , Svg.RefY_ <<- "5"
+          , Svg.MarkerWidth_ <<- "6.5"
+          , Svg.MarkerHeight_ <<- "6.5"
+          , Svg.Orient_ <<- "auto-start-reverse"
+          ]
+          ( Svg.path_
+              [ Svg.D_ <<- "M 0 1.2 L 9.2 5 L 0 8.8 Z"
+              , Svg.Fill_ <<- col
+              ]
+              :: Svg.Element
+          )
+      defsEl =
+        Svg.defs_
+          []
+          ( arrowMarker "sn-cut-arr-muted" pal.muted
+              <> arrowMarker "sn-cut-arr-cross" pal.purple
+              <> arrowMarker "sn-cut-arr-bad" pal.red
+          )
       bgFrame =
-        D.roundedRect 632 302 12
-          # D.fc (parseCssColour pal.surface)
-          # D.lc (parseCssColour pal.border)
-          # D.lwL 1.2
-          # D.moveTo (D.p2 (320, -155))
+        Svg.rect_
+          [ Svg.X_ <<- "4"
+          , Svg.Y_ <<- "4"
+          , Svg.Width_ <<- "632"
+          , Svg.Height_ <<- "302"
+          , Svg.Rx_ <<- "12"
+          , Svg.Fill_ <<- pal.surface
+          , Svg.Stroke_ <<- pal.border
+          , Svg.Stroke_width_ <<- "1.2"
+          ]
       legend =
-        diagramAlignedText 0 0.5 "黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)"
-          # D.fontSizeL 11
-          # D.fc (parseCssColour pal.muted)
-          # canvasMoveTo 18 22
-      edgesDia =
-        mconcat
-          [ diagGraphEdge
-              pal
-              (Set.member e crossingSet)
-              (Set.member e backwardSet)
-              uNode
-              vNode
-          | e@(u, v) <- multistageEdges
-          , Just uNode <- [Map.lookup u multistageNodeMap]
-          , Just vNode <- [Map.lookup v multistageNodeMap]
+        Svg.text_
+          [ Svg.X_ <<- "18"
+          , Svg.Y_ <<- "22"
+          , Svg.Font_size_ <<- "11"
+          , Svg.Fill_ <<- pal.muted
           ]
-      curveDia =
-        if length strokePts >= 2
-          then
-            D.fromVertices (map toDiagPt strokePts)
-              # D.lc strokeCol
-              # D.lwL 3.5
-              # D.dashingL [8, 5] 0
-          else mempty
-      nodesDia =
-        mconcat
-          [ diagCutNode
-              pal
-              (Set.member n.lit conflictSet)
-              (Set.member n.lit frontierSet)
-              n
-          | n <- multistageNodes
-          ]
-   in nodesDia <> curveDia <> edgesDia <> legend <> bgFrame
+          (Svg.toElement ("黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)" :: Text))
+      renderEdge eg =
+        let isBad = Set.member eg.edgeKey backwardSet
+            isCross = Set.member eg.edgeKey crossingSet
+            (col, sw, markerUrl, dashAttrs)
+              | isBad =
+                  ( pal.red
+                  , "3.2"
+                  , "url(#sn-cut-arr-bad)"
+                  , [Svg.Stroke_dasharray_ <<- "5 3"]
+                  )
+              | isCross = (pal.purple, "2.8", "url(#sn-cut-arr-cross)", [])
+              | otherwise = (pal.muted, "1.6", "url(#sn-cut-arr-muted)", [])
+         in Svg.line_
+              ( [ Svg.X1_ <<- fmtD eg.startPt.x
+                , Svg.Y1_ <<- fmtD eg.startPt.y
+                , Svg.X2_ <<- fmtD eg.endPt.x
+                , Svg.Y2_ <<- fmtD eg.endPt.y
+                , Svg.Stroke_ <<- col
+                , Svg.Stroke_width_ <<- sw
+                , Svg.Marker_end_ <<- markerUrl
+                ]
+                  <> dashAttrs
+              )
+      edgesEl = mconcat (map renderEdge multistageEdgeGeoms)
+      curveEl =
+        case strokePts of
+          (_ : _ : _) ->
+            let ptsTxt =
+                  T.unwords
+                    [fmtD p.x <> "," <> fmtD p.y | p <- strokePts]
+             in Svg.polyline_
+                  [ Svg.Points_ <<- ptsTxt
+                  , Svg.Fill_ <<- "none"
+                  , Svg.Stroke_ <<- strokeCol
+                  , Svg.Stroke_width_ <<- "3.5"
+                  , Svg.Stroke_linecap_ <<- "round"
+                  , Svg.Stroke_linejoin_ <<- "round"
+                  , Svg.Stroke_dasharray_ <<- "8 5"
+                  ]
+          _ -> mempty
+      renderNode n =
+        let isConflictSide = Set.member n.lit conflictSet
+            isFrontier = Set.member n.lit frontierSet
+            (fillCol, strokeNodeCol, txtCol)
+              | n.isConflict = (pal.red, pal.red, "#ffffff")
+              | n.level < 4 = (pal.fg, pal.fg, pal.bg)
+              | isConflictSide = ("#fff1f2", pal.red, pal.fg)
+              | otherwise =
+                  (pal.bg, if n.isDecision then pal.accent else pal.fg, pal.fg)
+            cx = fmtD n.pos.x
+            cy = fmtD n.pos.y
+            halo =
+              if isFrontier
+                then
+                  Svg.circle_
+                    [ Svg.Cx_ <<- cx
+                    , Svg.Cy_ <<- cy
+                    , Svg.R_ <<- "24"
+                    , Svg.Fill_ <<- pal.amber
+                    , Svg.Fill_opacity_ <<- "0.35"
+                    , Svg.Stroke_ <<- pal.amber
+                    , Svg.Stroke_width_ <<- "2"
+                    ]
+                else mempty
+            body =
+              Svg.circle_
+                [ Svg.Cx_ <<- cx
+                , Svg.Cy_ <<- cy
+                , Svg.R_ <<- "18.5"
+                , Svg.Fill_ <<- fillCol
+                , Svg.Stroke_ <<- strokeNodeCol
+                , Svg.Stroke_width_ <<- if n.isDecision then "2.6" else "1.8"
+                ]
+                <> Svg.text_
+                  [ Svg.X_ <<- cx
+                  , Svg.Y_ <<- fmtD (n.pos.y + 4.5)
+                  , Svg.Text_anchor_ <<- "middle"
+                  , Svg.Font_size_ <<- "13.5"
+                  , Svg.Font_weight_ <<- "700"
+                  , Svg.Fill_ <<- txtCol
+                  ]
+                  (Svg.toElement n.label)
+            lvlBadge =
+              if n.isDecision
+                then
+                  Svg.text_
+                    [ Svg.X_ <<- cx
+                    , Svg.Y_ <<- fmtD (n.pos.y + 32)
+                    , Svg.Text_anchor_ <<- "middle"
+                    , Svg.Font_size_ <<- "10"
+                    , Svg.Fill_ <<- pal.muted
+                    ]
+                    (Svg.toElement ("L" <> T.pack (show n.level)))
+                else mempty
+         in halo <> body <> lvlBadge
+      nodesEl = mconcat (map renderNode multistageNodes)
+   in defsEl <> bgFrame <> legend <> edgesEl <> curveEl <> nodesEl
 
 renderCutVerdictCard :: CutVerdict -> Html ()
 renderCutVerdictCard = \case
@@ -540,30 +695,18 @@ renderCutVerdictCard = \case
   CutTooShort ->
     L.div_ [L.class_ "sn-cdcl-status sn-status-idle"]
       "もう少し長い線を引いてグラフを横断させてください。"
-  CutInvalid reason ->
+  CutInvalid (reason :| []) ->
     L.div_ [L.class_ "sn-cdcl-status sn-status-invalid"] $ do
       L.span_ [L.class_ "sn-badge sn-badge-bad"] "✗ カット不成立"
       " "
-      L.span_ $ case reason of
-        CutSplitsConflict -> do
-          "矛盾対 "
-          L.strong_ "12"
-          " と "
-          L.strong_ "¬12"
-          " が同じ側（衝突側）に入っていません。"
-        CutExcludesDecision lits -> do
-          "決定リテラル（"
-          commaList (map litHtml lits)
-          "）が衝突側に入ってしまっています。決定頂点は原因側に残してください。"
-        CutHasBackwardEdge edges -> do
-          "衝突側から原因側への逆向き辺（"
-          commaList
-            [ litHtml u >> " → " >> litHtml v
-            | (u, v) <- take 3 edges
-            ]
-          "）があります。有向カットではありません。"
-        CutNoCrossing ->
-          "原因側と衝突側を跨ぐ辺がありません。グラフの辺を横切るように線を引いてください。"
+      L.span_ (renderInvalidReason reason)
+  CutInvalid reasons ->
+    L.div_ [L.class_ "sn-cdcl-status sn-status-invalid"] $ do
+      L.span_
+        [L.class_ "sn-badge sn-badge-bad"]
+        (L.toHtml ("✗ カット不成立（" <> T.pack (show (length reasons)) <> " 件の違反）"))
+      L.ul_ [L.class_ "sn-cdcl-error-list"] $
+        mapM_ (L.li_ . renderInvalidReason) (toList reasons)
   CutValid ca ->
     let (badgeCls, badgeText)
           | ca.isFirstUIP = ("sn-badge-best", "★ 1-UIP 学習節（最適単位節）" :: Text)
@@ -591,6 +734,28 @@ renderCutVerdictCard = \case
             "（境界頂点: "
             commaList (map litHtml ca.frontierNodes)
             "）"
+
+renderInvalidReason :: CutInvalidReason -> Html ()
+renderInvalidReason = \case
+  CutSplitsConflict -> do
+    "矛盾対 "
+    L.strong_ "12"
+    " と "
+    L.strong_ "¬12"
+    " が同じ側（衝突側）に入っていません。"
+  CutExcludesDecision lits -> do
+    "決定リテラル（"
+    commaList (map litHtml lits)
+    "）が衝突側に入ってしまっています。決定頂点は原因側に残してください。"
+  CutHasBackwardEdge edges -> do
+    "衝突側から原因側への逆向き辺（"
+    commaList
+      [ litHtml u >> " → " >> litHtml v
+      | (u, v) <- take 3 edges
+      ]
+    "）があります。有向カットではありません。"
+  CutNoCrossing ->
+    "原因側と衝突側を跨ぐ辺がありません。グラフの辺を横切るように線を引いてください。"
 
 --------------------------------------------------------------------------------
 -- Demo 2: 1-UIP Iterative Resolution Animation (CDCLResolutionDemo)

@@ -1,8 +1,10 @@
 module CDCL.WidgetsSpec (test_cdcl) where
 
-import qualified Data.Text        as T
-import           Test.Tasty       (TestTree, testGroup)
-import           Test.Tasty.HUnit (assertBool, assertEqual, testCase, (@?=))
+import           Data.Foldable      (toList)
+import           Data.List.NonEmpty (NonEmpty (..))
+import qualified Data.Text          as T
+import           Test.Tasty         (TestTree, testGroup)
+import           Test.Tasty.HUnit   (assertBool, assertEqual, testCase, (@?=))
 
 import CDCL.Widgets
 import Slidenotes.Core.Geometry  (Point2 (..))
@@ -56,10 +58,13 @@ test_cdcl =
           (judgeImplicationCut (reverse presetCutC))
     , testCase "Rejects stroke splitting conflict pair 12 and -12" $ do
         let splitConflict = [Point 510 190, Point 630 190]
-        judgeImplicationCut splitConflict @?= CutInvalid CutSplitsConflict
+        case judgeImplicationCut splitConflict of
+          CutInvalid reasons ->
+            assertBool "reports CutSplitsConflict" (CutSplitsConflict `elem` toList reasons)
+          other -> fail ("Expected CutInvalid containing CutSplitsConflict, got: " <> show other)
     , testCase "Rejects stroke excluding decision vertex 4 from reason side" $ do
         let excludes4 = [Point 118 14, Point 118 296]
-        judgeImplicationCut excludes4 @?= CutInvalid (CutExcludesDecision [4])
+        judgeImplicationCut excludes4 @?= CutInvalid (CutExcludesDecision [4] :| [])
     , testCase "Rejects stroke creating backward conflict->reason edge" $ do
         let backward =
               [ Point 578 14
@@ -68,9 +73,44 @@ test_cdcl =
               , Point 450 296
               ]
         case judgeImplicationCut backward of
-          CutInvalid (CutHasBackwardEdge es) ->
+          CutInvalid (CutHasBackwardEdge es :| []) ->
             assertBool "detects backward edge 10 -> 11" ((10, 11) `elem` es)
           other -> fail ("Expected CutHasBackwardEdge, got: " <> show other)
+    , testCase "Accumulates multiple invalid reasons via Validation + DNonEmpty" $ do
+        -- Horizontal line at y=195 separates bottom {2, -12} from top {1,3,4,5,-6,7,8,9,10,11,12}:
+        -- splits conflict pair (12 vs -12), excludes decisions {1,3,4} on 12's side,
+        -- AND creates backward edge (10 -> -12) from 12's side to -12's side!
+        let multiViolation = [Point 10 195, Point 630 195]
+        case judgeImplicationCut multiViolation of
+          CutInvalid reasons -> do
+            let rs = toList reasons
+            assertBool ("expected >= 2 reasons, got: " <> show rs) (length rs >= 2)
+            assertBool "includes CutSplitsConflict" (CutSplitsConflict `elem` rs)
+            assertBool
+              "includes CutExcludesDecision"
+              (any (\case CutExcludesDecision _ -> True; _ -> False) rs)
+            assertBool
+              "includes CutHasBackwardEdge"
+              (any (\case CutHasBackwardEdge _ -> True; _ -> False) rs)
+          other -> fail ("Expected multiple CutInvalid reasons, got: " <> show other)
+        -- Also check that CDCLCutDemo renders a bulleted error list for multiple violations
+        let msf = cdclCutDemoMSF emptyWidgetProps
+            outs =
+              runWidgetFrames
+                msf
+                [ defaultWidgetFrame
+                    { events =
+                        [ WEPointerDown (Point 10 195)
+                        , WEPointerMove (Point 630 195)
+                        , WEPointerUp
+                        ]
+                    }
+                ]
+        case outs of
+          [o] -> do
+            assertBool "renders multi-error list" ("sn-cdcl-error-list" `T.isInfixOf` o)
+            assertBool "shows violation count badge" ("件の違反" `T.isInfixOf` o)
+          _ -> fail "Unexpected frame count"
     , testCase "CDCLCutDemo responds to pointer drag and preset actions" $ do
         let msf = cdclCutDemoMSF emptyWidgetProps
             outs =
