@@ -32,14 +32,16 @@ where
 import           Control.Monad              (when)
 import           Data.Colour                (Colour)
 import           Data.Colour.SRGB           (sRGB24)
+import           Data.DList                 (DList)
+import qualified Data.DList                 as DL
 import           Data.DList.DNonEmpty       (DNonEmpty)
 import qualified Data.DList.DNonEmpty       as DNE
-import           Data.Either.Validation     (Validation (..))
 import           Data.Foldable              (toList)
 import           Data.List                  (intersperse)
 import           Data.List.NonEmpty         (NonEmpty (..))
 import           Data.Map.Strict            (Map)
 import qualified Data.Map.Strict            as Map
+import           Data.Maybe                 (listToMaybe)
 import           Data.MonadicStreamFunction (arr)
 import           Data.Set                   (Set)
 import qualified Data.Set                   as Set
@@ -54,6 +56,7 @@ import           Lucid                      (Html)
 import qualified Lucid                      as L
 import           Lucid.Base                 (makeAttributes)
 import           Numeric                    (showFFloat)
+import           Validation                 (Validation (..), validation)
 
 import Control.Monad.Trans.State.Strict (get, modify')
 import Slidenotes.Core.Geometry         (Point, Point2 (..), angle, distance,
@@ -207,9 +210,10 @@ judgeImplicationCut pts = case validateStroke pts of
   Right () ->
     let (splitsConflict, reasonSet, conflictSet) =
           partitionVertices (buildPartitionPolygon pts)
-     in case validatePartition splitsConflict reasonSet conflictSet of
-          Failure errs     -> CutInvalid (DNE.toNonEmpty errs)
-          Success crossing -> CutValid (analyzeValidCut reasonSet conflictSet crossing)
+     in validation
+          (CutInvalid . DNE.toNonEmpty)
+          (CutValid . analyzeValidCut reasonSet conflictSet)
+          (validatePartition splitsConflict reasonSet conflictSet)
 
 validateStroke :: [Point] -> Either CutVerdict ()
 validateStroke [] = Left CutEmpty
@@ -410,11 +414,21 @@ pointInPolygon poly@(pFirst : _) pt =
 --------------------------------------------------------------------------------
 
 data CutDemoState = CutDemoState
-  { revStroke    :: ![Point]
+  { stroke       :: !(DList Point)
+  , lastPt       :: !(Maybe Point)
   , drawing      :: !Bool
   , activePreset :: !(Maybe Text)
   }
   deriving stock (Show, Eq)
+
+presetCutState :: [Point] -> Maybe Text -> CutDemoState
+presetCutState pts mName =
+  CutDemoState
+    { stroke = DL.fromList pts
+    , lastPt = listToMaybe (reverse pts)
+    , drawing = False
+    , activePreset = mName
+    }
 
 -- | Interactive freehand implication-graph Cut playground built with typed
 -- @svg-builder@ (for low-latency 60fps pointer dragging in Wasm) + @lucid2@.
@@ -428,13 +442,12 @@ cdclCutDemoMSF wp =
         Just "2UIP" -> presetCut2UIP
         _           -> presetCutC
       initSt =
-        CutDemoState
-          { revStroke = reverse initStroke
-          , drawing = False
-          , activePreset = case initialPreset of
+        presetCutState
+          initStroke
+          ( case initialPreset of
               Nothing -> Just "C"
               other   -> other
-          }
+          )
    in statefulWidget initSt $ \frame -> do
         modify' (\st0 -> foldl applyCutEvent st0 frame.events)
         st1 <- get
@@ -443,27 +456,36 @@ cdclCutDemoMSF wp =
 applyCutEvent :: CutDemoState -> WidgetEvent -> CutDemoState
 applyCutEvent st = \case
   WEPointerDown p ->
-    CutDemoState{revStroke = [p], drawing = True, activePreset = Nothing}
+    CutDemoState
+      { stroke = DL.singleton p
+      , lastPt = Just p
+      , drawing = True
+      , activePreset = Nothing
+      }
   WEPointerMove p
     | st.drawing ->
-        case st.revStroke of
-          (lastP : _) | distance lastP p < 4 -> st
-          _                                  -> st{revStroke = p : st.revStroke}
+        case st.lastPt of
+          Just prev | distance prev p < 4 -> st
+          _ ->
+            st
+              { stroke = DL.snoc st.stroke p
+              , lastPt = Just p
+              }
     | otherwise -> st
   WEPointerUp ->
     st{drawing = False}
   WEAction act -> case act of
-    "preset-A"    -> CutDemoState (reverse presetCutA) False (Just "A")
-    "preset-B"    -> CutDemoState (reverse presetCutB) False (Just "B")
-    "preset-C"    -> CutDemoState (reverse presetCutC) False (Just "C")
-    "preset-2UIP" -> CutDemoState (reverse presetCut2UIP) False (Just "2UIP")
-    "clear"       -> CutDemoState [] False Nothing
+    "preset-A"    -> presetCutState presetCutA (Just "A")
+    "preset-B"    -> presetCutState presetCutB (Just "B")
+    "preset-C"    -> presetCutState presetCutC (Just "C")
+    "preset-2UIP" -> presetCutState presetCut2UIP (Just "2UIP")
+    "clear"       -> CutDemoState DL.empty Nothing False Nothing
     _             -> st
   WEHover _ -> st
 
 renderCutDemoHtml :: ThemePalette -> CutDemoState -> Html ()
 renderCutDemoHtml pal st = do
-  let strokePts = reverse st.revStroke
+  let strokePts = DL.toList st.stroke
       verdict = judgeImplicationCut strokePts
       svgOpts =
         (interactiveSvgOptions 640 310)

@@ -54,13 +54,13 @@ library
     diagrams-lib >=1.5 && <1.7,
     dlist >=1.0 && <1.1,
     dunai >=0.13 && <0.15,
-    either >=5.0 && <5.1,
     lucid2 >=0.0.2022 && <0.1,
     slidenotes-core >=0.1 && <0.2,
     slidenotes-frp >=0.1 && <0.2,
     svg-builder >=0.1 && <0.2,
     text >=2.0 && <2.2,
     transformers >=0.5.6 && <0.7,
+    validation-selective >=0.2 && <0.3,
 
 executable cdcl-slides-runtime
   import: defaults
