@@ -13,6 +13,7 @@ module Slidenotes.Runtime.Widgets
   , stepSlideWidgets
   , animateSlideWidgets
   , dispatchWidgetEvent
+  , dispatchWidgetEvents
   )
 where
 
@@ -281,8 +282,7 @@ animateSlideWidgets pool themeName macros anchors clickIdx dir = do
     (_, snapDir) ->
       void (stepSlideWidgets pool themeName macros anchors clickIdx snapDir 1.0)
 
--- | Deliver an interactive 'WidgetEvent' to a single mounted widget by index
--- and flush its re-rendered HTML/SVG into the DOM.
+-- | Deliver a single interactive 'WidgetEvent' to a mounted widget by index.
 dispatchWidgetEvent
   :: WidgetHostPool
   -> Text
@@ -293,7 +293,23 @@ dispatchWidgetEvent
   -> Int
   -> WidgetEvent
   -> IO ()
-dispatchWidgetEvent
+dispatchWidgetEvent pool themeName macros anchors clickIdx dir targetIdx ev =
+  dispatchWidgetEvents pool themeName macros anchors clickIdx dir targetIdx [ev]
+
+-- | Deliver a batch of interactive 'WidgetEvent's (e.g. rAF-coalesced drag
+-- points) to a single mounted widget by index and flush its re-rendered
+-- HTML/SVG into the DOM only if the rendered output actually changed.
+dispatchWidgetEvents
+  :: WidgetHostPool
+  -> Text
+  -> Map Text Text
+  -> Map Text Rect
+  -> Int
+  -> StepDirection
+  -> Int
+  -> [WidgetEvent]
+  -> IO ()
+dispatchWidgetEvents
   pool
   themeName
   macros
@@ -301,11 +317,14 @@ dispatchWidgetEvent
   clickIdx
   dir
   targetIdx
-  ev = do
+  evs = do
     active <- readIORef pool.widgetsRef
     let pal = paletteForTheme themeName
         macrosJson :: MisoString
-        macrosJson = ms (TE.decodeUtf8 (BSL.toStrict (Aeson.encode macros)))
+        macrosJson =
+          if Map.null macros
+            then "{}"
+            else ms (TE.decodeUtf8 (BSL.toStrict (Aeson.encode macros)))
     bridge <- jsg "__snBridge"
     mapM_
       ( \aw ->
@@ -322,14 +341,16 @@ dispatchWidgetEvent
                       , height = aw.desc.height
                       , palette = pal
                       , anchors
-                      , events = [ev]
+                      , events = evs
                       }
               html <- aw.stepIO frame
-              writeIORef aw.lastHtml html
-              let htmlMs :: MisoString
-                  htmlMs = ms html
-              void
-                $ bridge # "mountWidgetHtml"
-                $ (aw.desc.idx, htmlMs, macrosJson)
+              prev <- readIORef aw.lastHtml
+              when (html /= prev) $ do
+                writeIORef aw.lastHtml html
+                let htmlMs :: MisoString
+                    htmlMs = ms html
+                void
+                  $ bridge # "mountWidgetHtml"
+                  $ (aw.desc.idx, htmlMs, macrosJson)
       )
       active

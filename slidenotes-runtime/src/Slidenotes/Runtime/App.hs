@@ -61,7 +61,7 @@ import Slidenotes.Runtime.Bridge
   , updateSlideStepDom
   )
 import Slidenotes.Runtime.Model
-import Slidenotes.Runtime.Widgets (WidgetHostPool, dispatchWidgetEvent)
+import Slidenotes.Runtime.Widgets (WidgetHostPool, dispatchWidgetEvents)
 
 -- | Miso actions driving the presentation runtime.
 data Action
@@ -71,7 +71,7 @@ data Action
   | MsgResize !Double !Double
   | MsgToggleOverview
   | MsgSync !SyncMessage
-  | MsgWidgetEvent !Int !WidgetEvent
+  | MsgWidgetEvents !Int ![WidgetEvent]
   | MsgHotManifest !DeckManifest
   | MsgHotWidgets
   deriving (Show, Eq)
@@ -96,7 +96,7 @@ slidenotesApp pool registryRef manifest mode initState =
             , subscribeGestures manifest.config.shortcuts MsgShortcut
             , subscribeResize MsgResize
             , subscribeSyncTransport MsgSync
-            , subscribeWidgetEvents MsgWidgetEvent
+            , subscribeWidgetEvents MsgWidgetEvents
             , subscribeHotReload MsgHotManifest MsgHotWidgets
             ]
     }
@@ -302,10 +302,10 @@ updateModel pool registryRef = \case
             StepJump
             Nothing
             st.manifest.macros
-  MsgWidgetEvent wIdx ev -> do
+  MsgWidgetEvents wIdx evs -> do
     st <- get
     io_
-      ( dispatchWidgetEvent
+      ( dispatchWidgetEvents
           pool
           st.manifest.config.theme
           st.manifest.macros
@@ -313,7 +313,7 @@ updateModel pool registryRef = \case
           st.click.unClickIndex
           st.direction
           wIdx
-          ev
+          evs
       )
 
 scheduleDomSync

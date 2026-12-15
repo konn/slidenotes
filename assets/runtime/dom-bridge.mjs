@@ -558,25 +558,30 @@ function findWidgetIndex(el) {
   return list.indexOf(widgetEl);
 }
 
-function clientToCanvasPoint(canvasEl, clientX, clientY) {
+function captureCanvasMapper(canvasEl) {
   if (typeof canvasEl.getScreenCTM === "function") {
     const ctm = canvasEl.getScreenCTM();
     if (ctm) {
-      const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
-      return { x: pt.x, y: pt.y };
+      const inv = ctm.inverse();
+      return (clientX, clientY) => {
+        const pt = new DOMPoint(clientX, clientY).matrixTransform(inv);
+        return { x: pt.x, y: pt.y };
+      };
     }
   }
   const rect = canvasEl.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+  if (rect.width <= 0 || rect.height <= 0) {
+    return () => ({ x: 0, y: 0 });
+  }
   const vb = canvasEl.viewBox && canvasEl.viewBox.baseVal;
   const vbW = vb && vb.width > 0 ? vb.width : rect.width;
   const vbH = vb && vb.height > 0 ? vb.height : rect.height;
   const vbX = vb ? vb.x : 0;
   const vbY = vb ? vb.y : 0;
-  return {
+  return (clientX, clientY) => ({
     x: vbX + ((clientX - rect.left) / rect.width) * vbW,
     y: vbY + ((clientY - rect.top) / rect.height) * vbH,
-  };
+  });
 }
 
 function ensureWidgetEventDelegation() {
@@ -590,28 +595,55 @@ function ensureWidgetEventDelegation() {
     if (idx < 0) return;
     ev.preventDefault();
     ev.stopPropagation();
-    activeWidgetDrag = { idx };
-    const pt = clientToCanvasPoint(canvas, ev.clientX, ev.clientY);
-    emitWidgetEvent(idx, { type: "pointerdown", x: pt.x, y: pt.y });
+    const mapPoint = captureCanvasMapper(canvas);
+    const pt = mapPoint(ev.clientX, ev.clientY);
+    activeWidgetDrag = {
+      idx,
+      mapPoint,
+      lastPt: pt,
+      pending: [],
+      rafId: null,
+    };
+    emitWidgetEvent(idx, [{ type: "pointerdown", x: pt.x, y: pt.y }]);
   });
 
-  window.addEventListener("pointermove", (ev) => {
-    if (!activeWidgetDrag) return;
-    const host = document.getElementById("sn-slide-host");
-    if (!host) return;
-    const widgets = host.querySelectorAll(".sn-widget[data-widget]");
-    const wEl = widgets[activeWidgetDrag.idx];
-    const canvas = wEl ? wEl.querySelector("[data-sn-canvas]") : null;
-    if (!canvas) return;
-    const pt = clientToCanvasPoint(canvas, ev.clientX, ev.clientY);
-    emitWidgetEvent(activeWidgetDrag.idx, { type: "pointermove", x: pt.x, y: pt.y });
-  });
+  window.addEventListener(
+    "pointermove",
+    (ev) => {
+      const drag = activeWidgetDrag;
+      if (!drag) return;
+      const pt = drag.mapPoint(ev.clientX, ev.clientY);
+      const dx = pt.x - drag.lastPt.x;
+      const dy = pt.y - drag.lastPt.y;
+      if (dx * dx + dy * dy < 16) return;
+      drag.lastPt = pt;
+      drag.pending.push({ type: "pointermove", x: pt.x, y: pt.y });
+      if (drag.rafId === null) {
+        drag.rafId = requestAnimationFrame(() => {
+          drag.rafId = null;
+          if (drag.pending.length > 0) {
+            const batch = drag.pending;
+            drag.pending = [];
+            emitWidgetEvent(drag.idx, batch);
+          }
+        });
+      }
+    },
+    { passive: true }
+  );
 
   const endDrag = () => {
-    if (!activeWidgetDrag) return;
-    const idx = activeWidgetDrag.idx;
+    const drag = activeWidgetDrag;
+    if (!drag) return;
     activeWidgetDrag = null;
-    emitWidgetEvent(idx, { type: "pointerup" });
+    if (drag.rafId !== null) {
+      cancelAnimationFrame(drag.rafId);
+      drag.rafId = null;
+    }
+    const batch = drag.pending;
+    drag.pending = [];
+    batch.push({ type: "pointerup" });
+    emitWidgetEvent(drag.idx, batch);
   };
   window.addEventListener("pointerup", endDrag);
   window.addEventListener("pointercancel", endDrag);

@@ -447,9 +447,10 @@ subscribeKeyboard cfg toAction sink _getModel =
           pure (normalizeKeyCombo ctrl alt meta shift <$> mKey)
 
 -- | Miso 'Sub' reporting interactive pointer, hover, and button events from
--- mounted @.sn-widget@ containers.
+-- mounted @.sn-widget@ containers. Accepts either a single JSON 'WidgetEvent'
+-- or a rAF-coalesced JSON array of 'WidgetEvent's.
 -- SAFETY: The JS callback allocated by 'syncCallback2' is freed on unmount.
-subscribeWidgetEvents :: (Int -> WidgetEvent -> action) -> Sub model action
+subscribeWidgetEvents :: (Int -> [WidgetEvent] -> action) -> Sub model action
 subscribeWidgetEvents toAction sink _getModel =
   createSub acquire release sink _getModel
   where
@@ -460,9 +461,13 @@ subscribeWidgetEvents toAction sink _getModel =
         mTxt <- fmap (fromMisoString @Text) <$> fromJSVal jsonVal
         case (mIdx, mTxt) of
           (Just wIdx, Just txt) ->
-            case Aeson.eitherDecode (BSL.fromStrict (TE.encodeUtf8 txt)) of
-              Right ev -> sink (toAction wIdx ev)
-              Left _ -> pure ()
+            let raw = BSL.fromStrict (TE.encodeUtf8 txt)
+             in case Aeson.eitherDecode @[WidgetEvent] raw of
+                  Right evs | not (null evs) -> sink (toAction wIdx evs)
+                  _ ->
+                    case Aeson.eitherDecode @WidgetEvent raw of
+                      Right ev -> sink (toAction wIdx [ev])
+                      Left _ -> pure ()
           _ -> pure ()
       void $ bridge # "addWidgetEventListener" $ [cb]
       pure (bridge, cb)
