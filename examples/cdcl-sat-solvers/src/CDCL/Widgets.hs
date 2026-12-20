@@ -135,19 +135,110 @@ data CutVerdict
 -- | The 13 vertices of the multi-stage backtrack implication graph.
 multistageNodes :: [ImplicationNode]
 multistageNodes =
-  [ ImplicationNode 1 "1" 1 True False (Point 68 46)
-  , ImplicationNode 2 "2" 2 True False (Point 68 244)
-  , ImplicationNode 3 "3" 3 True False (Point 68 146)
-  , ImplicationNode 4 "4" 4 True False (Point 162 98)
-  , ImplicationNode 5 "5" 4 False False (Point 236 56)
-  , ImplicationNode (-6) "¬6" 4 False False (Point 236 158)
-  , ImplicationNode 7 "7" 4 False False (Point 322 108)
-  , ImplicationNode 8 "8" 4 False False (Point 402 62)
-  , ImplicationNode 9 "9" 4 False False (Point 402 168)
-  , ImplicationNode 10 "10" 4 False False (Point 484 122)
-  , ImplicationNode 11 "11" 4 False False (Point 554 72)
-  , ImplicationNode 12 "12" 4 False True (Point 596 146)
-  , ImplicationNode (-12) "¬12" 4 False True (Point 556 232)
+  [ ImplicationNode
+      { lit = 1
+      , label = "1"
+      , level = 1
+      , isDecision = True
+      , isConflict = False
+      , pos = Point 68 46
+      }
+  , ImplicationNode
+      { lit = 2
+      , label = "2"
+      , level = 2
+      , isDecision = True
+      , isConflict = False
+      , pos = Point 68 244
+      }
+  , ImplicationNode
+      { lit = 3
+      , label = "3"
+      , level = 3
+      , isDecision = True
+      , isConflict = False
+      , pos = Point 68 146
+      }
+  , ImplicationNode
+      { lit = 4
+      , label = "4"
+      , level = 4
+      , isDecision = True
+      , isConflict = False
+      , pos = Point 162 98
+      }
+  , ImplicationNode
+      { lit = 5
+      , label = "5"
+      , level = 4
+      , isDecision = False
+      , isConflict = False
+      , pos = Point 236 56
+      }
+  , ImplicationNode
+      { lit = -6
+      , label = "¬6"
+      , level = 4
+      , isDecision = False
+      , isConflict = False
+      , pos = Point 236 158
+      }
+  , ImplicationNode
+      { lit = 7
+      , label = "7"
+      , level = 4
+      , isDecision = False
+      , isConflict = False
+      , pos = Point 322 108
+      }
+  , ImplicationNode
+      { lit = 8
+      , label = "8"
+      , level = 4
+      , isDecision = False
+      , isConflict = False
+      , pos = Point 402 62
+      }
+  , ImplicationNode
+      { lit = 9
+      , label = "9"
+      , level = 4
+      , isDecision = False
+      , isConflict = False
+      , pos = Point 402 168
+      }
+  , ImplicationNode
+      { lit = 10
+      , label = "10"
+      , level = 4
+      , isDecision = False
+      , isConflict = False
+      , pos = Point 484 122
+      }
+  , ImplicationNode
+      { lit = 11
+      , label = "11"
+      , level = 4
+      , isDecision = False
+      , isConflict = False
+      , pos = Point 554 72
+      }
+  , ImplicationNode
+      { lit = 12
+      , label = "12"
+      , level = 4
+      , isDecision = False
+      , isConflict = True
+      , pos = Point 596 146
+      }
+  , ImplicationNode
+      { lit = -12
+      , label = "¬12"
+      , level = 4
+      , isDecision = False
+      , isConflict = True
+      , pos = Point 556 232
+      }
   ]
 
 -- | The 17 directed implication edges of the multi-stage backtrack example.
@@ -932,74 +1023,76 @@ katexInline tex =
 tseitinNodes :: [TseitinNodeSpec]
 tseitinNodes =
   [ TseitinNodeSpec
-      "n0"
-      "n₀"
-      "n_0\\;(\\lor)"
-      "∨"
-      (Point 148 50)
-      "green"
-      ( do
+      { nid = "n0"
+      , title = "n₀"
+      , titleTex = "n_0\\;(\\lor)"
+      , symbol = "∨"
+      , pos = Point 148 50
+      , colorKey = "green"
+      , equivDescHtml = do
           "ルート真 + "
           katexInline "n_0 \\leftrightarrow (n_1 \\lor R)"
-      )
+      }
   , TseitinNodeSpec
-      "n1"
-      "n₁"
-      "n_1\\;(\\neg)"
-      "¬"
-      (Point 88 128)
-      "blue"
-      (katexInline "n_1 \\leftrightarrow \\neg n_2")
+      { nid = "n1"
+      , title = "n₁"
+      , titleTex = "n_1\\;(\\neg)"
+      , symbol = "¬"
+      , pos = Point 88 128
+      , colorKey = "blue"
+      , equivDescHtml = katexInline "n_1 \\leftrightarrow \\neg n_2"
+      }
   , TseitinNodeSpec
-      "R"
-      "R"
-      "R"
-      "R"
-      (Point 212 128)
-      "purple"
-      ( do
+      { nid = "R"
+      , title = "R"
+      , titleTex = "R"
+      , symbol = "R"
+      , pos = Point 212 128
+      , colorKey = "purple"
+      , equivDescHtml = do
           "命題変数 "
           katexInline "R"
           "（"
           katexInline "n_0 \\leftrightarrow n_1 \\lor R"
           " に出現）"
-      )
+      }
   , TseitinNodeSpec
-      "n2"
-      "n₂"
-      "n_2\\;(\\land)"
-      "∧"
-      (Point 88 206)
-      "amber"
-      (katexInline "n_2 \\leftrightarrow (P \\land Q)")
+      { nid = "n2"
+      , title = "n₂"
+      , titleTex = "n_2\\;(\\land)"
+      , symbol = "∧"
+      , pos = Point 88 206
+      , colorKey = "amber"
+      , equivDescHtml = katexInline "n_2 \\leftrightarrow (P \\land Q)"
+      }
   , TseitinNodeSpec
-      "P"
-      "P"
-      "P"
-      "P"
-      (Point 46 278)
-      "purple"
-      ( do
+      { nid = "P"
+      , title = "P"
+      , titleTex = "P"
+      , symbol = "P"
+      , pos = Point 46 278
+      , colorKey = "purple"
+      , equivDescHtml = do
           "命題変数 "
           katexInline "P"
           "（"
           katexInline "n_2 \\leftrightarrow P \\land Q"
           " に出現）"
-      )
+      }
   , TseitinNodeSpec
-      "Q"
-      "Q"
-      "Q"
-      "Q"
-      (Point 130 278)
-      "purple"
-      ( do
+      { nid = "Q"
+      , title = "Q"
+      , titleTex = "Q"
+      , symbol = "Q"
+      , pos = Point 130 278
+      , colorKey = "purple"
+      , equivDescHtml = do
           "命題変数 "
           katexInline "Q"
           "（"
           katexInline "n_2 \\leftrightarrow P \\land Q"
           " に出現）"
-      )
+      }
   ]
 
 tseitinEdges :: [(Text, Text)]
@@ -1020,29 +1113,34 @@ data TseitinClauseGroup = TseitinClauseGroup
 tseitinClauseGroups :: [TseitinClauseGroup]
 tseitinClauseGroups =
   [ TseitinClauseGroup
-      "n0"
-      ( do
+      { owner = "n0"
+      , equivHead = do
           "ルート & "
           katexInline "n_0 \\leftrightarrow (n_1 \\lor R)"
-      )
-      [ ("n_0", ["n0"])
-      , ("(\\neg n_0 \\lor n_1 \\lor R)", ["n0", "n1", "R"])
-      , ("(\\neg n_1 \\lor n_0)", ["n0", "n1"])
-      , ("(\\neg R \\lor n_0)", ["n0", "R"])
-      ]
+      , clausesTex =
+          [ ("n_0", ["n0"])
+          , ("(\\neg n_0 \\lor n_1 \\lor R)", ["n0", "n1", "R"])
+          , ("(\\neg n_1 \\lor n_0)", ["n0", "n1"])
+          , ("(\\neg R \\lor n_0)", ["n0", "R"])
+          ]
+      }
   , TseitinClauseGroup
-      "n1"
-      (katexInline "n_1 \\leftrightarrow \\neg n_2")
-      [ ("(\\neg n_1 \\lor \\neg n_2)", ["n1", "n2"])
-      , ("(n_1 \\lor n_2)", ["n1", "n2"])
-      ]
+      { owner = "n1"
+      , equivHead = katexInline "n_1 \\leftrightarrow \\neg n_2"
+      , clausesTex =
+          [ ("(\\neg n_1 \\lor \\neg n_2)", ["n1", "n2"])
+          , ("(n_1 \\lor n_2)", ["n1", "n2"])
+          ]
+      }
   , TseitinClauseGroup
-      "n2"
-      (katexInline "n_2 \\leftrightarrow (P \\land Q)")
-      [ ("(\\neg n_2 \\lor P)", ["n2", "P"])
-      , ("(\\neg n_2 \\lor Q)", ["n2", "Q"])
-      , ("(\\neg P \\lor \\neg Q \\lor n_2)", ["n2", "P", "Q"])
-      ]
+      { owner = "n2"
+      , equivHead = katexInline "n_2 \\leftrightarrow (P \\land Q)"
+      , clausesTex =
+          [ ("(\\neg n_2 \\lor P)", ["n2", "P"])
+          , ("(\\neg n_2 \\lor Q)", ["n2", "Q"])
+          , ("(\\neg P \\lor \\neg Q \\lor n_2)", ["n2", "P", "Q"])
+          ]
+      }
   ]
 
 -- | Precomputed 6-node hit-test diagram for O(6) pointer hover/click sampling
@@ -1198,12 +1296,54 @@ renderCDCLSmallGraph wp frame =
       showCut = Map.lookup "cut" wp.props == Just "true"
       nodes :: [ImplicationNode]
       nodes =
-        [ ImplicationNode 3 "3" 2 True False (Point 76 64)
-        , ImplicationNode 5 "5" 4 True False (Point 200 64)
-        , ImplicationNode 6 "6" 4 False True (Point 324 64)
-        , ImplicationNode 1 "1" 1 True False (Point 76 176)
-        , ImplicationNode 2 "2" 4 False False (Point 200 176)
-        , ImplicationNode (-6) "¬6" 4 False True (Point 324 176)
+        [ ImplicationNode
+            { lit = 3
+            , label = "3"
+            , level = 2
+            , isDecision = True
+            , isConflict = False
+            , pos = Point 76 64
+            }
+        , ImplicationNode
+            { lit = 5
+            , label = "5"
+            , level = 4
+            , isDecision = True
+            , isConflict = False
+            , pos = Point 200 64
+            }
+        , ImplicationNode
+            { lit = 6
+            , label = "6"
+            , level = 4
+            , isDecision = False
+            , isConflict = True
+            , pos = Point 324 64
+            }
+        , ImplicationNode
+            { lit = 1
+            , label = "1"
+            , level = 1
+            , isDecision = True
+            , isConflict = False
+            , pos = Point 76 176
+            }
+        , ImplicationNode
+            { lit = 2
+            , label = "2"
+            , level = 4
+            , isDecision = False
+            , isConflict = False
+            , pos = Point 200 176
+            }
+        , ImplicationNode
+            { lit = -6
+            , label = "¬6"
+            , level = 4
+            , isDecision = False
+            , isConflict = True
+            , pos = Point 324 176
+            }
         ]
       nMap = Map.fromList [(n.lit, n) | n <- nodes]
       edges = [(5, 6), (1, 2), (2, 6), (2, -6)]

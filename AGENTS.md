@@ -77,6 +77,7 @@ Concretely:
 - **Record field naming & extensions:**
   - Do **not** prefix record fields with type abbreviations (e.g., avoid `dcTitle`, `smIndex`, `lpDepth`) to dodge name clashes.
   - Enable `OverloadedRecordDot`, `DuplicateRecordFields`, `DisambiguateRecordFields`, `NamedFieldPuns`, and `NoFieldSelectors` in `common defaults` across all packages, and use clean unprefixed field names (`title`, `index`, `depth`, `x`, `y`, etc.) accessed via dot notation (`cfg.title`) or `NamedFieldPuns`.
+  - Prefer named record syntax (`Foo{field = val, ...}`) over positional constructor application whenever constructing record types (especially multi-field records or records with boolean/text fields).
   - When deep nested record updates or traversals are needed, use `lens` / `generic-lens` (or `optics-core`).
 - Compiler flags (`defaults` common stanza): `-Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Wmissing-home-modules -Wpartial-fields -Wredundant-constraints -Wunused-packages`. Keep builds warning-clean.
 - Use `(<>)` instead of `(++)` for all concatenation (including `String` and lists).
