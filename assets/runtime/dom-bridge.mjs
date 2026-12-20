@@ -87,6 +87,7 @@ function ensureFullscreenListeners() {
     cursorIdleHidden = false;
     syncCursorAndFullscreenState();
     scheduleCursorIdleHide();
+    requestAnimationFrame(() => repaintAllCanvas2D());
   };
   document.addEventListener("fullscreenchange", onFsChange);
   document.addEventListener("webkitfullscreenchange", onFsChange);
@@ -566,24 +567,36 @@ function decodeHtmlAttr(s) {
 
 function paintCanvas2DElement(canvas, rawJson) {
   if (!canvas || !rawJson) return;
-  if (canvas.__snLastCmds === rawJson) return;
-  canvas.__snLastCmds = rawJson;
-  let frame;
-  try {
-    frame = JSON.parse(rawJson);
-  } catch (_e) {
-    return;
+  let frame = canvas.__snParsedFrame;
+  if (canvas.__snRawCmds !== rawJson || !frame) {
+    try {
+      frame = JSON.parse(rawJson);
+    } catch (_e) {
+      return;
+    }
+    canvas.__snRawCmds = rawJson;
+    canvas.__snParsedFrame = frame;
   }
   const w = Number(frame.width) || parseFloat(canvas.getAttribute("data-sn-w")) || 640;
   const h = Number(frame.height) || parseFloat(canvas.getAttribute("data-sn-h")) || 310;
-  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
-  const backingW = Math.max(1, Math.round(w * dpr));
-  const backingH = Math.max(1, Math.round(h * dpr));
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = rect.width > 1 ? (rect.width * dpr) / w : dpr;
+  const scaleY = rect.height > 1 ? (rect.height * dpr) / h : dpr;
+  // Match true physical screen pixels (DPR * CSS stage transform scale),
+  // with at least 2x supersampling for crisp diagonals/text and a 4096px GPU cap.
+  const desiredScale = Math.max(dpr, 2, scaleX, scaleY);
+  const effScale = Math.min(desiredScale, 4096 / Math.max(w, h, 1));
+  const backingW = Math.max(1, Math.round(w * effScale));
+  const backingH = Math.max(1, Math.round(h * effScale));
+  const renderKey = `${backingW}x${backingH}:${rawJson}`;
+  if (canvas.__snLastRenderKey === renderKey) return;
+  canvas.__snLastRenderKey = renderKey;
   if (canvas.width !== backingW) canvas.width = backingW;
   if (canvas.height !== backingH) canvas.height = backingH;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(backingW / w, 0, 0, backingH / h, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const cmds = frame.commands;
   if (!Array.isArray(cmds)) return;
@@ -659,6 +672,15 @@ function paintCanvas2DElement(canvas, rawJson) {
         break;
     }
   }
+}
+
+function repaintAllCanvas2D() {
+  const host = document.getElementById("sn-slide-host");
+  if (!host) return;
+  host.querySelectorAll("canvas[data-sn-canvas-2d]").forEach((c) => {
+    const raw = c.__snRawCmds || c.getAttribute("data-sn-cmds") || "";
+    if (raw) paintCanvas2DElement(c, raw);
+  });
 }
 
 function findWidgetIndex(el) {
@@ -1022,6 +1044,7 @@ export function installSnBridge() {
         tpl.innerHTML = rawHtml;
         const newCanvases = Array.from(tpl.content.querySelectorAll("canvas[data-sn-canvas-2d]"));
         if (newCanvases.length === oldCanvases.length) {
+          const pendingPaints = [];
           for (let i = 0; i < newCanvases.length; i++) {
             const live = oldCanvases[i];
             const fresh = newCanvases[i];
@@ -1032,10 +1055,13 @@ export function installSnBridge() {
             }
             const cmdsJson = fresh.getAttribute("data-sn-cmds") || "";
             fresh.replaceWith(live);
-            paintCanvas2DElement(live, cmdsJson);
+            pendingPaints.push([live, cmdsJson]);
           }
           target.replaceChildren(tpl.content);
           target.__snLastShell = shell;
+          for (const [live, cmdsJson] of pendingPaints) {
+            paintCanvas2DElement(live, cmdsJson);
+          }
         } else {
           target.innerHTML = rawHtml;
           target.__snLastShell = shell;
@@ -1456,6 +1482,7 @@ export function installSnBridge() {
           lastW = box.w;
           lastH = box.h;
           cb(box.w, box.h);
+          requestAnimationFrame(() => repaintAllCanvas2D());
         }
       };
 
