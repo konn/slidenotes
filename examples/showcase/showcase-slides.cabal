@@ -50,7 +50,6 @@ library
   build-depends:
     containers >=0.6 && <0.9,
     diagrams-lib >=1.5 && <1.7,
-    dunai >=0.13 && <0.15,
     lucid2 >=0.0.2022 && <0.1,
     slidenotes-frp >=0.1 && <0.2,
     text >=2.0 && <2.2,

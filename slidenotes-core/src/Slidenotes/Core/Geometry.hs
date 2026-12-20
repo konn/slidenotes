@@ -34,6 +34,21 @@ module Slidenotes.Core.Geometry
   , normalize
   , Epsilon (..)
 
+    -- * 2D Segment, Polyline & Partition Geometry
+  , unitOr
+  , trimSegment
+  , polyArcLength
+  , pointToSegmentDist
+  , segmentsIntersect
+  , segmentIntersection
+  , findSelfIntersectionLoop
+  , PartitionObstacles (..)
+  , PartitionConfig (..)
+  , defaultPartitionConfig
+  , escapeToRectFrame
+  , walkRectFrameClockwise
+  , closeStrokeToPolygon
+
     -- * Rectangles & TikZ-Style Anchor Routing
   , Rect (..)
   , rectCenter
@@ -68,6 +83,8 @@ import Data.Aeson
   )
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Types (Parser)
+import Data.List (sortOn)
+import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Generics (Generic)
@@ -562,3 +579,226 @@ fmtPt (Point px py) = fmtNum px <> " " <> fmtNum py
 
 fmtNum :: Double -> Text
 fmtNum v = T.pack (showFFloat (Just 2) v "")
+
+--------------------------------------------------------------------------------
+-- 2D Segment, Polyline & Partition Geometry (Built on linear)
+--------------------------------------------------------------------------------
+
+-- | Normalize a 2D vector via @linear@'s 'normalize', returning @fallback@
+-- when the vector is 'nearZero'.
+unitOr :: V2 Double -> V2 Double -> V2 Double
+unitOr v fallback
+  | nearZero v = fallback
+  | otherwise = normalize v
+
+-- | Trim @startTrim@ from the start point and @endTrim@ from the end point
+-- along the segment direction. Leaves degenerate ('nearZero') segments intact.
+trimSegment :: Double -> Double -> Point -> Point -> (Point, Point)
+trimSegment startTrim endTrim p0 p1 =
+  let v = p1 .-. p0
+   in if nearZero v
+        then (p0, p1)
+        else
+          let dir = normalize v
+           in (p0 .+^ startTrim *^ dir, p1 .-^ endTrim *^ dir)
+
+-- | Total Euclidean arc length of a polyline via @linear@'s 'distanceA'.
+polyArcLength :: [Point] -> Double
+polyArcLength pts = sum (zipWith distanceA pts (drop 1 pts))
+
+-- | Shortest Euclidean distance from point @pt@ to closed line segment @ab@.
+pointToSegmentDist :: Point -> Point -> Point -> Double
+pointToSegmentDist pt a b =
+  let ab = b .-. a
+      lenSq = quadrance ab
+   in if nearZero lenSq
+        then distanceA pt a
+        else
+          let t = max 0 (min 1 (dot (pt .-. a) ab / lenSq))
+           in distanceA pt (a .+^ t *^ ab)
+
+-- | Closed segment intersection test between @ab@ and @cd@, including
+-- endpoint touches and collinear overlaps.
+segmentsIntersect :: Point -> Point -> Point -> Point -> Bool
+segmentsIntersect a b c d =
+  let r = b .-. a
+      s = d .-. c
+      denom = crossZ r s
+      qp = c .-. a
+   in if nearZero denom
+        then
+          pointToSegmentDist c a b < 1e-6
+            || pointToSegmentDist d a b < 1e-6
+            || pointToSegmentDist a c d < 1e-6
+            || pointToSegmentDist b c d < 1e-6
+        else
+          let t = crossZ qp s / denom
+              u = crossZ qp r / denom
+           in t >= -1e-6 && t <= 1 + 1e-6 && u >= -1e-6 && u <= 1 + 1e-6
+
+-- | Strict proper intersection point of open line segments @ab@ and @cd@
+-- (excludes parallel/collinear cases and shared endpoints).
+segmentIntersection :: Point -> Point -> Point -> Point -> Maybe Point
+segmentIntersection a b c d =
+  let r = b .-. a
+      s = d .-. c
+      denom = crossZ r s
+   in if nearZero denom
+        then Nothing
+        else
+          let qp = c .-. a
+              t = crossZ qp s / denom
+              u = crossZ qp r / denom
+           in if t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6
+                then Just (a .+^ t *^ r)
+                else Nothing
+
+-- | Detect the first self-intersecting lasso loop inside a polyline and
+-- extract its closed sub-polygon.
+findSelfIntersectionLoop :: [Point] -> Maybe [Point]
+findSelfIntersectionLoop pts =
+  let segs = zip [0 :: Int ..] (zip pts (drop 1 pts))
+      hits =
+        [ q : take (j - i) (drop (i + 1) pts)
+        | (i, (a, b)) <- segs
+        , (j, (c, d)) <- segs
+        , j >= i + 2
+        , Just q <- [segmentIntersection a b c d]
+        ]
+   in listToMaybe hits
+
+-- | Canvas obstacles that an open partition stroke's cardinal escape ray to
+-- the exterior bounding rectangle must clear.
+data PartitionObstacles = PartitionObstacles
+  { frame :: !Rect
+    -- ^ Exterior bounding rectangle to escape to.
+  , segments :: ![(Point, Point)]
+    -- ^ Line segments (e.g. graph edges) that escape rays must not intersect.
+  , circles :: ![(Point, Double)]
+    -- ^ Circular obstacles @(center, radius)@ (e.g. vertices) that escape rays
+    -- must stay outside.
+  }
+  deriving stock (Show, Eq, Generic)
+
+-- | Thresholds for closing a freehand stroke into a partition polygon.
+data PartitionConfig = PartitionConfig
+  { closeLoopDist :: !Double
+    -- ^ Maximum endpoint gap to treat a stroke as a closed loop.
+  , minLoopArcLength :: !Double
+    -- ^ Minimum arc length for a closed or self-intersecting loop.
+  }
+  deriving stock (Show, Eq, Generic)
+
+-- | Default thresholds (@closeLoopDist = 32@, @minLoopArcLength = 70@).
+defaultPartitionConfig :: PartitionConfig
+defaultPartitionConfig =
+  PartitionConfig
+    { closeLoopDist = 32
+    , minLoopArcLength = 70
+    }
+
+-- | Find the shortest unobstructed cardinal escape ray (up/right/down/left)
+-- from @p@ to @obs.frame@ that clears all obstacle segments, obstacle circles,
+-- and non-incident stroke segments. Returns @(framePoint, perimeterParam)@
+-- where @perimeterParam@ is in @[0, 4)@ clockwise from the top-left corner.
+escapeToRectFrame
+  :: PartitionObstacles
+  -> Point
+  -> [(Point, Point)]
+  -> Maybe (Point, Double)
+escapeToRectFrame obs p@(Point px py) otherStrokeSegs =
+  let xMin = obs.frame.x
+      xMax = obs.frame.x + obs.frame.w
+      yMin = obs.frame.y
+      yMax = obs.frame.y + obs.frame.h
+      wF = max 1e-6 obs.frame.w
+      hF = max 1e-6 obs.frame.h
+      clampX = max xMin (min xMax px)
+      clampY = max yMin (min yMax py)
+      candidates =
+        [ (py - yMin, (Point clampX yMin, (clampX - xMin) / wF))
+        , (xMax - px, (Point xMax clampY, 1 + (clampY - yMin) / hF))
+        , (yMax - py, (Point clampX yMax, 2 + (xMax - clampX) / wF))
+        , (px - xMin, (Point xMin clampY, 3 + (yMax - clampY) / hF))
+        ]
+      clearCandidates =
+        [ cand
+        | cand@(_, (q, _)) <- candidates
+        , rayIsClear obs p q otherStrokeSegs
+        ]
+   in case clearCandidates of
+        [] -> Nothing
+        (c : cs) -> Just (snd (foldl pickCloser c cs))
+  where
+    pickCloser best@(d0, _) cand@(d1, _) = if d1 < d0 then cand else best
+
+rayIsClear :: PartitionObstacles -> Point -> Point -> [(Point, Point)] -> Bool
+rayIsClear obs p q otherStrokeSegs =
+  all (\(a, b) -> not (segmentsIntersect p q a b)) obs.segments
+    && all (\(c, rad) -> pointToSegmentDist c p q >= rad) obs.circles
+    && all (\(a, b) -> not (segmentsIntersect p q a b)) otherStrokeSegs
+
+-- | Exterior corners of @r@ visited when walking clockwise from perimeter
+-- parameter @tFrom@ to @tTo@ (modulo 4, starting from top-left = 0).
+walkRectFrameClockwise :: Rect -> Double -> Double -> [Point]
+walkRectFrameClockwise r tFrom tTo =
+  let xMin = r.x
+      xMax = r.x + r.w
+      yMin = r.y
+      yMax = r.y + r.h
+      corners =
+        [ (1.0, Point xMax yMin)
+        , (2.0, Point xMax yMax)
+        , (3.0, Point xMin yMax)
+        , (4.0, Point xMin yMin)
+        ]
+      dist = wrap4 (tTo - tFrom)
+      relCorners =
+        [ (d, pt)
+        | (tc, pt) <- corners
+        , let d = wrap4 (tc - tFrom)
+        , d > 1e-9 && d < dist - 1e-9
+        ]
+   in map snd (sortOn fst relCorners)
+  where
+    wrap4 v
+      | v < 0 = wrap4 (v + 4)
+      | v >= 4 = wrap4 (v - 4)
+      | otherwise = v
+
+-- | Close a freehand stroke into a partition polygon strictly from the drawn
+-- geometry without extrapolating rays into the interior:
+--
+--   1. If the endpoints lie within @cfg.closeLoopDist@ and arc length is at
+--      least @cfg.minLoopArcLength@, return the stroke as a closed polygon.
+--   2. If the stroke self-intersects with loop arc length at least
+--      @cfg.minLoopArcLength@, return the extracted self-intersection loop.
+--   3. Otherwise, require both endpoints to escape cleanly to @obs.frame@ via
+--      'escapeToRectFrame' and close along the frame perimeter clockwise.
+closeStrokeToPolygon
+  :: PartitionConfig -> PartitionObstacles -> [Point] -> Maybe [Point]
+closeStrokeToPolygon cfg obs pts =
+  case (pts, reverse pts) of
+    (p0 : _, pN : _) ->
+      let arcLen = polyArcLength pts
+       in if distanceA p0 pN <= cfg.closeLoopDist
+            && arcLen >= cfg.minLoopArcLength
+            then Just pts
+            else case findSelfIntersectionLoop pts of
+              Just loopPts
+                | polyArcLength loopPts >= cfg.minLoopArcLength -> Just loopPts
+              _ -> do
+                let allSegs = zip pts (drop 1 pts)
+                    otherStartSegs = drop 1 allSegs
+                    otherEndSegs = dropLast allSegs
+                (projStart, tStart) <- escapeToRectFrame obs p0 otherStartSegs
+                (projEnd, tEnd) <- escapeToRectFrame obs pN otherEndSegs
+                let perimeterCorners =
+                      walkRectFrameClockwise obs.frame tEnd tStart
+                pure ([projStart] <> pts <> [projEnd] <> perimeterCorners)
+    _ -> Nothing
+
+dropLast :: [a] -> [a]
+dropLast [] = []
+dropLast [_] = []
+dropLast (x : xs) = x : dropLast xs

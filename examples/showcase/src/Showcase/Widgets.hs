@@ -11,22 +11,22 @@ module Showcase.Widgets
   )
 where
 
-import           Control.Arrow              ((&&&), (>>>))
-import qualified Data.Map.Strict            as Map
-import           Data.Maybe                 (fromMaybe)
-import           Data.MonadicStreamFunction (arr)
-import           Data.Text                  (Text)
-import qualified Data.Text                  as T
-import           Diagrams.Prelude           ((#))
-import qualified Diagrams.Prelude           as D
-import qualified Lucid                      as L
-import           Text.Read                  (readMaybe)
+import qualified Data.Map.Strict  as Map
+import           Data.Maybe       (fromMaybe)
+import           Data.Text        (Text)
+import qualified Data.Text        as T
+import           Diagrams.Prelude ((#))
+import qualified Diagrams.Prelude as D
+import qualified Lucid            as L
+import           Text.Read        (readMaybe)
 
 import Slidenotes.FRP.Easing     (Easing, easeOutCubic, lerp, parseEasing)
-import Slidenotes.FRP.Scene      (SlideDiagram, canvasMoveTo, canvasPt,
-                                  canvasSvgOptions, diagramText, parseCssColour,
+import Slidenotes.FRP.Scene      (DiagramArrowStyle (..), SlideDiagram,
+                                  canvasMoveTo, canvasPt, canvasSvgOptions,
+                                  defaultDiagramArrowStyle, diagramArrowBetween,
+                                  diagramText, parseCssColour,
                                   renderDiagramHtml, renderHtml)
-import Slidenotes.FRP.StepCanvas (stepValue)
+import Slidenotes.FRP.StepCanvas (pairWithFrame, stepValue)
 import Slidenotes.FRP.Types      (ThemePalette (..), WidgetFrame (..),
                                   WidgetMSF, WidgetProps (..))
 import Slidenotes.FRP.Widgets    (WidgetRegistry, defaultWidgetRegistry)
@@ -142,19 +142,18 @@ stepGraphMSF =
             canvasPt
               (lerp (w * 0.5) (w * 0.8) t2)
               (lerp (h * 0.28) (h * 0.58) t2)
-          arrOpts col =
-            D.with
-              { D._headLength = D.local 10
-              , D._headGap = D.local 24
-              , D._tailGap = D.local 24
-              , D._shaftStyle = mempty # D.lc col # D.lwL 2.5
-              , D._headStyle = mempty # D.fc col # D.lc col
+          arrowStyle col =
+            (defaultDiagramArrowStyle (parseCssColour col))
+              { headLength = 10
+              , headGap = 24
+              , tailGap = 24
+              , strokeWidth = 2.5
               }
           edge1 =
-            D.arrowBetween' (arrOpts (parseCssColour pal.accent)) pA pB
+            diagramArrowBetween (arrowStyle pal.accent) pA pB
               # D.opacity t1
           edge2 =
-            D.arrowBetween' (arrOpts (parseCssColour pal.green)) pB pC
+            diagramArrowBetween (arrowStyle pal.green) pB pC
               # D.opacity t2
           node col pt txt op =
             ( diagramText txt
@@ -183,6 +182,3 @@ stepGraphWidget _wp =
                          in renderHtml
                               (renderDiagramHtml (canvasSvgOptions w h) dia)
                     )
-
-pairWithFrame :: WidgetMSF a -> (a -> WidgetFrame -> b) -> WidgetMSF b
-pairWithFrame msf f = (msf &&& arr id) >>> arr (uncurry f)

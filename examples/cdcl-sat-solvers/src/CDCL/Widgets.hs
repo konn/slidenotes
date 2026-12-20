@@ -30,53 +30,56 @@ module CDCL.Widgets
   )
 where
 
-import           Control.Monad              (when)
-import           Data.Colour                (Colour)
-import           Data.Colour.SRGB           (sRGB24)
-import           Data.DList                 (DList)
-import qualified Data.DList                 as DL
-import           Data.DList.DNonEmpty       (DNonEmpty)
-import qualified Data.DList.DNonEmpty       as DNE
-import           Data.Foldable              (toList)
-import           Data.List                  (intersperse)
-import           Data.List.NonEmpty         (NonEmpty (..))
-import           Data.Map.Strict            (Map)
-import qualified Data.Map.Strict            as Map
-import           Data.Maybe                 (listToMaybe)
-import           Data.MonadicStreamFunction (arr)
-import           Data.Set                   (Set)
-import qualified Data.Set                   as Set
-import           Data.Text                  (Text)
-import qualified Data.Text                  as T
-import           Diagrams.Prelude           ((#))
-import qualified Diagrams.Prelude           as D
-import           GHC.Generics               (Generic)
-import           Graphics.Svg               ((<<-))
-import qualified Graphics.Svg               as Svg
-import           Lucid                      (Html)
-import qualified Lucid                      as L
-import           Lucid.Base                 (makeAttributes)
-import           Numeric                    (showFFloat)
-import           Validation                 (Validation (..), validation)
+import           Control.Monad                    (when)
+import           Control.Monad.Trans.State.Strict (get, modify')
+import           Data.Colour                      (Colour)
+import           Data.Colour.SRGB                 (sRGB24)
+import           Data.DList.DNonEmpty             (DNonEmpty)
+import qualified Data.DList.DNonEmpty             as DNE
+import           Data.Foldable                    (toList)
+import           Data.List                        (intersperse)
+import           Data.List.NonEmpty               (NonEmpty (..))
+import           Data.Map.Strict                  (Map)
+import qualified Data.Map.Strict                  as Map
+import           Data.MonadicStreamFunction       (arr)
+import           Data.Set                         (Set)
+import qualified Data.Set                         as Set
+import           Data.Text                        (Text)
+import qualified Data.Text                        as T
+import           Diagrams.Prelude                 ((#))
+import qualified Diagrams.Prelude                 as D
+import           GHC.Generics                     (Generic)
+import           Graphics.Svg                     ((<<-))
+import qualified Graphics.Svg                     as Svg
+import           Lucid                            (Html)
+import qualified Lucid                            as L
+import           Lucid.Base                       (makeAttributes)
+import           Numeric                          (showFFloat)
+import           Validation                       (Validation (..), validation)
 
-import Control.Monad.Trans.State.Strict (get, modify')
-import Slidenotes.Core.Geometry         (Point, V2 (..), crossZ, distanceA, dot,
-                                         nearZero, normalize, pattern Point,
-                                         pointX, pointY, quadrance, (*^), (.+^),
-                                         (.-.), (.-^))
-import Slidenotes.FRP.Scene             (SlideDiagram, SvgFit (..),
-                                         SvgOptions (..), canvasMoveTo,
-                                         canvasPt, canvasSvgOptions,
-                                         diagramText, interactiveSvgOptions,
-                                         parseCssColour, renderDiagram,
-                                         renderDiagramHtml, renderHtml,
-                                         svgCanvasElement, svgCanvasHtml,
-                                         svgToHtml)
-import Slidenotes.FRP.StepCanvas        (statefulWidget)
-import Slidenotes.FRP.Types             (ThemePalette (..), WidgetEvent (..),
-                                         WidgetFrame (..), WidgetMSF,
-                                         WidgetProps (..))
-import Slidenotes.FRP.Widgets           (WidgetRegistry, defaultWidgetRegistry)
+import Slidenotes.Core.Geometry   (PartitionObstacles (..), Point, Rect (..),
+                                   closeStrokeToPolygon, defaultPartitionConfig,
+                                   escapeToRectFrame, pattern Point, pointX,
+                                   pointY, polyArcLength, trimSegment)
+import Slidenotes.FRP.Interaction (FreehandStroke, applyStrokeEvent,
+                                   emptyStroke, hoverPinWidget,
+                                   interactiveStepWidget, strokeFromPoints,
+                                   strokePoints)
+import Slidenotes.FRP.Scene       (DiagramArrowStyle (..), SlideDiagram,
+                                   SvgFit (..), SvgOptions (..), canvasMoveTo,
+                                   canvasPoint, canvasSvgOptions,
+                                   defaultDiagramArrowStyle,
+                                   diagramArrowBetween, diagramText,
+                                   interactiveSvgOptions, parseCssColour,
+                                   pointInPolygon, renderDiagram,
+                                   renderDiagramHtml, renderHtml,
+                                   svgArrowMarker, svgCanvasElement,
+                                   svgCanvasHtml, svgPointsAttr, svgToHtml)
+import Slidenotes.FRP.StepCanvas  (statefulWidget)
+import Slidenotes.FRP.Types       (ThemePalette (..), WidgetEvent (..),
+                                   WidgetFrame (..), WidgetMSF,
+                                   WidgetProps (..), resolveThemeColor)
+import Slidenotes.FRP.Widgets     (WidgetRegistry, defaultWidgetRegistry)
 
 --------------------------------------------------------------------------------
 -- Implication Graph Model & Pure Cut Validator
@@ -216,7 +219,7 @@ judgeImplicationCut :: [Point] -> CutVerdict
 judgeImplicationCut pts = case validateStroke pts of
   Left verdict -> verdict
   Right () ->
-    case buildPartitionPolygon pts of
+    case closeStrokeToPolygon defaultPartitionConfig multistageObstacles pts of
       Nothing -> CutIncomplete
       Just poly ->
         let (splitsConflict, reasonSet, conflictSet) = partitionVertices poly
@@ -356,42 +359,6 @@ analyzeValidCut reasonSet conflictSet crossing =
         , backjumpLevel = bjLvl
         }
 
--- | Build a closed partition polygon strictly from the drawn curve without
--- extrapolating tangent rays into the graph interior:
---
---   1. If the stroke forms a closed loop (endpoints within 32px, or a
---      self-intersecting lasso of perimeter >= 70px), use that exact loop.
---   2. Otherwise, check whether BOTH endpoints lie in the graph's unbounded
---      exterior face by testing for an unobstructed cardinal escape ray
---      (up/right/down/left) to the exterior frame @[-50, 690] x [-50, 360]@
---      that intersects zero graph edges, zero vertices, and zero non-incident
---      stroke segments.
---   3. If either endpoint is still trapped inside the graph, return 'Nothing'
---      ('CutIncomplete').
-buildPartitionPolygon :: [Point] -> Maybe [Point]
-buildPartitionPolygon pts =
-  case (pts, reverse pts) of
-    (p0 : _, pN : _) ->
-      let arcLen = polyArcLength pts
-       in if distanceA p0 pN <= 32 && arcLen >= 70
-            then Just pts
-            else case findSelfIntersectionLoop pts of
-              Just loopPts | polyArcLength loopPts >= 70 -> Just loopPts
-              _ -> do
-                let allSegs = zip pts (drop 1 pts)
-                    otherStartSegs = drop 1 allSegs
-                    otherEndSegs = dropLast allSegs
-                (projStart, tStart) <- escapeToOuterFrame p0 otherStartSegs
-                (projEnd, tEnd) <- escapeToOuterFrame pN otherEndSegs
-                let perimeterCorners = walkOuterFrameClockwise tEnd tStart
-                pure ([projStart] <> pts <> [projEnd] <> perimeterCorners)
-    _ -> Nothing
-
-dropLast :: [a] -> [a]
-dropLast []       = []
-dropLast [_]      = []
-dropLast (x : xs) = x : dropLast xs
-
 -- | Full center-to-center segments of the 17 static implication-graph edges,
 -- used for exact exterior-face ray clearance checks.
 multistageEdgeSegments :: [(Point, Point)]
@@ -402,163 +369,22 @@ multistageEdgeSegments =
   , Just vNode <- [Map.lookup v multistageNodeMap]
   ]
 
--- | Find the shortest unobstructed cardinal escape ray from an endpoint @p@
--- to the exterior frame @[-50, 690] x [-50, 360]@ that hits NO graph edge,
--- NO graph vertex (radius 19px), and NO non-incident segment of the user's
--- drawn stroke. Returns @(framePoint, clockwisePerimeterParam)@.
-escapeToOuterFrame :: Point -> [(Point, Point)] -> Maybe (Point, Double)
-escapeToOuterFrame p@(Point px py) otherStrokeSegs =
-  let xMin = -50 :: Double
-      xMax = 690 :: Double
-      yMin = -50 :: Double
-      yMax = 360 :: Double
-      wF = xMax - xMin
-      hF = yMax - yMin
-      clampX = max xMin (min xMax px)
-      clampY = max yMin (min yMax py)
-      candidates =
-        [ (py - yMin, (Point clampX yMin, (clampX - xMin) / wF))
-        , (xMax - px, (Point xMax clampY, 1 + (clampY - yMin) / hF))
-        , (yMax - py, (Point clampX yMax, 2 + (xMax - clampX) / wF))
-        , (px - xMin, (Point xMin clampY, 3 + (yMax - clampY) / hF))
-        ]
-      clearCandidates =
-        [ cand
-        | cand@(_, (q, _)) <- candidates
-        , rayIsClear p q otherStrokeSegs
-        ]
-   in case clearCandidates of
-        []       -> Nothing
-        (c : cs) -> Just (snd (foldl pickCloser c cs))
-  where
-    pickCloser best@(d0, _) cand@(d1, _) = if d1 < d0 then cand else best
-
-rayIsClear :: Point -> Point -> [(Point, Point)] -> Bool
-rayIsClear p q otherStrokeSegs =
-  all (\(a, b) -> not (segmentsIntersect p q a b)) multistageEdgeSegments
-    && all (\n -> pointToSegmentDist n.pos p q >= 19.0) multistageNodes
-    && all (\(a, b) -> not (segmentsIntersect p q a b)) otherStrokeSegs
-
--- | Euclidean distance from point @pt@ to line segment @ab@.
-pointToSegmentDist :: Point -> Point -> Point -> Double
-pointToSegmentDist pt a b =
-  let ab = b .-. a
-      lenSq = quadrance ab
-   in if nearZero lenSq
-        then distanceA pt a
-        else
-          let t = max 0 (min 1 (dot (pt .-. a) ab / lenSq))
-           in distanceA pt (a .+^ t *^ ab)
-
--- | Closed segment intersection test (including endpoint / collinear touches
--- along the segment span).
-segmentsIntersect :: Point -> Point -> Point -> Point -> Bool
-segmentsIntersect a b c d =
-  let r = b .-. a
-      s = d .-. c
-      denom = crossZ r s
-      qp = c .-. a
-   in if nearZero denom
-        then
-          pointToSegmentDist c a b < 1e-6
-            || pointToSegmentDist d a b < 1e-6
-            || pointToSegmentDist a c d < 1e-6
-            || pointToSegmentDist b c d < 1e-6
-        else
-          let t = crossZ qp s / denom
-              u = crossZ qp r / denom
-           in t >= -1e-6 && t <= 1 + 1e-6 && u >= -1e-6 && u <= 1 + 1e-6
-
--- | Exterior corners of @[-50, 690] x [-50, 360]@ visited when walking
--- clockwise from perimeter parameter @tFrom@ to @tTo@ (mod 4).
-walkOuterFrameClockwise :: Double -> Double -> [Point]
-walkOuterFrameClockwise tFrom tTo =
-  let corners =
-        [ (1.0, Point 690 (-50))
-        , (2.0, Point 690 360)
-        , (3.0, Point (-50) 360)
-        , (4.0, Point (-50) (-50))
-        ]
-      dist = wrap4 (tTo - tFrom)
-      relCorners =
-        [ (d, pt)
-        | (tc, pt) <- corners
-        , let d = wrap4 (tc - tFrom)
-        , d > 1e-9 && d < dist - 1e-9
-        ]
-   in map snd (sortByFst relCorners)
-  where
-    wrap4 v
-      | v < 0 = wrap4 (v + 4)
-      | v >= 4 = wrap4 (v - 4)
-      | otherwise = v
-
-    sortByFst [] = []
-    sortByFst (x : xs) =
-      sortByFst [y | y <- xs, fst y <= fst x]
-        <> [x]
-        <> sortByFst [y | y <- xs, fst y > fst x]
-
--- | Detect a self-intersecting lasso loop inside a freehand polyline and
--- extract its closed sub-polygon.
-findSelfIntersectionLoop :: [Point] -> Maybe [Point]
-findSelfIntersectionLoop pts =
-  let segs = zip [0 :: Int ..] (zip pts (drop 1 pts))
-      hits =
-        [ q : take (j - i) (drop (i + 1) pts)
-        | (i, (a, b)) <- segs
-        , (j, (c, d)) <- segs
-        , j >= i + 2
-        , Just q <- [segmentIntersection a b c d]
-        ]
-   in listToMaybe hits
-
--- | Strict proper intersection point of two line segments @ab@ and @cd@.
-segmentIntersection :: Point -> Point -> Point -> Point -> Maybe Point
-segmentIntersection a b c d =
-  let r = b .-. a
-      s = d .-. c
-      denom = crossZ r s
-   in if nearZero denom
-        then Nothing
-        else
-          let qp = c .-. a
-              t = crossZ qp s / denom
-              u = crossZ qp r / denom
-           in if t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6
-                then Just (a .+^ t *^ r)
-                else Nothing
-
-unitOr :: V2 Double -> V2 Double -> V2 Double
-unitOr v fallback
-  | nearZero v = fallback
-  | otherwise = normalize v
-
-polyArcLength :: [Point] -> Double
-polyArcLength pts = sum (zipWith distanceA pts (drop 1 pts))
-
-pointInPolygon :: [Point] -> Point -> Bool
-pointInPolygon [] _ = False
-pointInPolygon [_] _ = False
-pointInPolygon poly@(pFirst : _) pt =
-  let edges = zip poly (drop 1 poly <> [pFirst])
-      crossings = length (filter (rayCrosses pt) edges)
-   in odd crossings
-  where
-    rayCrosses (Point qx qy) (Point ax ay, Point bx by) =
-      let condY = (ay > qy) /= (by > qy)
-          denom = by - ay
-          xCross = ax + (qy - ay) * (bx - ax) / denom
-       in condY && not (nearZero denom) && qx < xCross
+-- | Exterior bounding frame and graph obstacles used by 'closeStrokeToPolygon'
+-- and 'escapeToRectFrame' for the multi-stage implication graph.
+multistageObstacles :: PartitionObstacles
+multistageObstacles =
+  PartitionObstacles
+    { frame = Rect{x = -50, y = -50, w = 740, h = 410}
+    , segments = multistageEdgeSegments
+    , circles = [(n.pos, 19.0) | n <- multistageNodes]
+    }
 
 --------------------------------------------------------------------------------
 -- Demo 1: Interactive Freehand Cut Playground (CDCLCutDemo)
 --------------------------------------------------------------------------------
 
 data CutDemoState = CutDemoState
-  { stroke       :: !(DList Point)
-  , lastPt       :: !(Maybe Point)
-  , drawing      :: !Bool
+  { stroke       :: !FreehandStroke
   , activePreset :: !(Maybe Text)
   }
   deriving stock (Show, Eq)
@@ -566,9 +392,7 @@ data CutDemoState = CutDemoState
 presetCutState :: [Point] -> Maybe Text -> CutDemoState
 presetCutState pts mName =
   CutDemoState
-    { stroke = DL.fromList pts
-    , lastPt = listToMaybe (reverse pts)
-    , drawing = False
+    { stroke = strokeFromPoints pts
     , activePreset = mName
     }
 
@@ -596,38 +420,28 @@ cdclCutDemoMSF wp =
         pure (renderHtml (renderCutDemoHtml frame.palette st1))
 
 applyCutEvent :: CutDemoState -> WidgetEvent -> CutDemoState
-applyCutEvent st = \case
-  WEPointerDown p ->
+applyCutEvent st ev = case ev of
+  WEPointerDown _ ->
     CutDemoState
-      { stroke = DL.singleton p
-      , lastPt = Just p
-      , drawing = True
+      { stroke = applyStrokeEvent 4 ev st.stroke
       , activePreset = Nothing
       }
-  WEPointerMove p
-    | st.drawing ->
-        case st.lastPt of
-          Just prev | distanceA prev p < 4 -> st
-          _ ->
-            st
-              { stroke = DL.snoc st.stroke p
-              , lastPt = Just p
-              }
-    | otherwise -> st
+  WEPointerMove _ ->
+    st{stroke = applyStrokeEvent 4 ev st.stroke}
   WEPointerUp ->
-    st{drawing = False}
+    st{stroke = applyStrokeEvent 4 ev st.stroke}
   WEAction act -> case act of
     "preset-A"    -> presetCutState presetCutA (Just "A")
     "preset-B"    -> presetCutState presetCutB (Just "B")
     "preset-C"    -> presetCutState presetCutC (Just "C")
     "preset-2UIP" -> presetCutState presetCut2UIP (Just "2UIP")
-    "clear"       -> CutDemoState DL.empty Nothing False Nothing
+    "clear"       -> CutDemoState{stroke = emptyStroke, activePreset = Nothing}
     _             -> st
   WEHover _ -> st
 
 renderCutDemoHtml :: ThemePalette -> CutDemoState -> Html ()
 renderCutDemoHtml pal st = do
-  let strokePts = DL.toList st.stroke
+  let strokePts = strokePoints st.stroke
       verdict = judgeImplicationCut strokePts
       svgOpts =
         (interactiveSvgOptions 640 310)
@@ -673,13 +487,11 @@ data CutEdgeGeom = CutEdgeGeom
 
 multistageEdgeGeoms :: [CutEdgeGeom]
 multistageEdgeGeoms =
-  [ let p0 = uNode.pos
-        p1 = vNode.pos
-        dir = unitOr (p1 .-. p0) (V2 1 0)
+  [ let (sPt, ePt) = trimSegment 20 22 uNode.pos vNode.pos
      in CutEdgeGeom
           { edgeKey = e
-          , startPt = p0 .+^ 20 *^ dir
-          , endPt = p1 .-^ 22 *^ dir
+          , startPt = sPt
+          , endPt = ePt
           }
   | e@(u, v) <- multistageEdges
   , Just uNode <- [Map.lookup u multistageNodeMap]
@@ -711,29 +523,12 @@ buildCutSvgBody pal strokePts verdict =
         CutInvalid _ -> pal.red
         CutIncomplete -> pal.amber
         _ -> pal.purple
-      arrowMarker :: Text -> Text -> Svg.Element
-      arrowMarker mid col =
-        Svg.marker_
-          [ Svg.Id_ <<- mid
-          , Svg.ViewBox_ <<- "0 0 10 10"
-          , Svg.RefX_ <<- "8.5"
-          , Svg.RefY_ <<- "5"
-          , Svg.MarkerWidth_ <<- "6.5"
-          , Svg.MarkerHeight_ <<- "6.5"
-          , Svg.Orient_ <<- "auto-start-reverse"
-          ]
-          ( Svg.path_
-              [ Svg.D_ <<- "M 0 1.2 L 9.2 5 L 0 8.8 Z"
-              , Svg.Fill_ <<- col
-              ]
-              :: Svg.Element
-          )
       defsEl =
         Svg.defs_
           []
-          ( arrowMarker "sn-cut-arr-muted" pal.muted
-              <> arrowMarker "sn-cut-arr-cross" pal.purple
-              <> arrowMarker "sn-cut-arr-bad" pal.red
+          ( svgArrowMarker "sn-cut-arr-muted" pal.muted
+              <> svgArrowMarker "sn-cut-arr-cross" pal.purple
+              <> svgArrowMarker "sn-cut-arr-bad" pal.red
           )
       bgFrame =
         Svg.rect_
@@ -781,18 +576,17 @@ buildCutSvgBody pal strokePts verdict =
       curveEl =
         case strokePts of
           (_ : _ : _) ->
-            let ptsTxt =
-                  T.unwords
-                    [fmtD px <> "," <> fmtD py | Point px py <- strokePts]
+            let ptsTxt = svgPointsAttr strokePts
                 openEndMarkers =
                   case (verdict, strokePts, reverse strokePts) of
                     (CutIncomplete, p0 : _, pN : _) ->
                       let allSegs = zip strokePts (drop 1 strokePts)
+                          otherEndSegs = zipWith const allSegs (drop 1 allSegs)
                           trappedPts =
                             [ ep
                             | (ep, otherSegs) <-
-                                [(p0, drop 1 allSegs), (pN, dropLast allSegs)]
-                            , escapeToOuterFrame ep otherSegs == Nothing
+                                [(p0, drop 1 allSegs), (pN, otherEndSegs)]
+                            , escapeToRectFrame multistageObstacles ep otherSegs == Nothing
                             ]
                        in mconcat
                             [ Svg.circle_
@@ -956,39 +750,11 @@ renderInvalidReason = \case
 -- Demo 2: 1-UIP Iterative Resolution Animation (CDCLResolutionDemo)
 --------------------------------------------------------------------------------
 
-data ResDemoState = ResDemoState
-  { step      :: !Int
-  , lastClick :: !Int
-  }
-  deriving stock (Show, Eq)
-
 -- | Animated 5-step walkthrough of iterative resolution deriving the 1-UIP
 -- learned clause @(-2, -10)@, built with @diagrams-lib@ + @lucid2@.
 cdclResolutionDemoMSF :: WidgetProps -> WidgetMSF Text
 cdclResolutionDemoMSF _wp =
-  statefulWidget (ResDemoState 0 0) $ \frame -> do
-    modify' $ \st0 ->
-      let stAfterClick =
-            if frame.click /= st0.lastClick
-              then ResDemoState (clampStep frame.click) frame.click
-              else st0
-       in foldl applyResEvent stAfterClick frame.events
-    st1 <- get
-    pure (renderHtml (renderResolutionDemoHtml frame.palette st1.step))
-
-clampStep :: Int -> Int
-clampStep n = max 0 (min 4 n)
-
-applyResEvent :: ResDemoState -> WidgetEvent -> ResDemoState
-applyResEvent st = \case
-  WEAction "prev" -> st{step = clampStep (st.step - 1)}
-  WEAction "next" -> st{step = clampStep (st.step + 1)}
-  WEAction "step-0" -> st{step = 0}
-  WEAction "step-1" -> st{step = 1}
-  WEAction "step-2" -> st{step = 2}
-  WEAction "step-3" -> st{step = 3}
-  WEAction "step-4" -> st{step = 4}
-  _ -> st
+  interactiveStepWidget 0 4 (\frame s -> renderHtml (renderResolutionDemoHtml frame.palette s))
 
 renderResolutionDemoHtml :: ThemePalette -> Int -> Html ()
 renderResolutionDemoHtml pal step = do
@@ -1081,7 +847,7 @@ buildResolutionDiagram pal step =
       uipCutLine =
         if step >= 4
           then
-            D.fromVertices (map toDiagPt presetCutC)
+            D.fromVertices (map canvasPoint presetCutC)
               # D.lc (parseCssColour pal.green)
               # D.lwL 3.5
               # D.dashingL [8, 5] 0
@@ -1174,37 +940,13 @@ litChipSuccess l = L.span_ [L.class_ "sn-lit-chip sn-lit-uip"] (litHtml l)
 -- Demo 3: Interactive Tseitin AST <-> CNF Bidirectional Hover (TseitinCnfDemo)
 --------------------------------------------------------------------------------
 
-data TseitinState = TseitinState
-  { hovered :: !(Maybe Text)
-  , pinned  :: !(Maybe Text)
-  }
-  deriving stock (Show, Eq)
-
 -- | Interactive Tseitin transformation explorer for @¬(P ∧ Q) ∨ R@, built
 -- with typed @svg-builder@ (for per-node @data-sn-hover@ / @data-sn-action@)
 -- and @lucid2@.
 tseitinCnfDemoMSF :: WidgetProps -> WidgetMSF Text
 tseitinCnfDemoMSF _wp =
-  statefulWidget (TseitinState Nothing Nothing) $ \frame -> do
-    modify' (\st0 -> foldl applyTseitinEvent st0 frame.events)
-    st1 <- get
-    let active = case st1.hovered of
-          Just h  -> Just h
-          Nothing -> st1.pinned
-    pure (renderHtml (renderTseitinDemoHtml frame.palette active st1.pinned))
-
-applyTseitinEvent :: TseitinState -> WidgetEvent -> TseitinState
-applyTseitinEvent st = \case
-  WEHover mId -> st{hovered = mId}
-  WEAction act ->
-    case T.stripPrefix "pin:" act of
-      Just nid ->
-        if st.pinned == Just nid
-          then st{pinned = Nothing}
-          else st{pinned = Just nid}
-      Nothing ->
-        if act == "clear" then TseitinState Nothing Nothing else st
-  _ -> st
+  hoverPinWidget
+    (\pal active pinned -> renderHtml (renderTseitinDemoHtml pal active pinned))
 
 data TseitinNodeSpec = TseitinNodeSpec
   { nid       :: !Text
@@ -1268,12 +1010,6 @@ tseitinClauseGroups =
 renderTseitinAstSvg :: ThemePalette -> Maybe Text -> Svg.Element
 renderTseitinAstSvg pal active =
   let nodeMap = Map.fromList [(n.nid, n) | n <- tseitinNodes]
-      resolveColor key = case key of
-        "green"  -> pal.green
-        "blue"   -> pal.blue
-        "amber"  -> pal.amber
-        "purple" -> pal.purple
-        _        -> pal.accent
       bgRect =
         Svg.rect_
           [ Svg.X_ <<- "4"
@@ -1311,7 +1047,7 @@ renderTseitinAstSvg pal active =
       nodeEls =
         mconcat
           [ let isActive = active == Just n.nid
-                col = resolveColor n.colorKey
+                col = resolveThemeColor pal n.colorKey
                 fillCol = if isActive then col else pal.bg
                 txtCol = if isActive then "#ffffff" else pal.fg
                 rad = if n.nid `elem` ["P", "Q", "R"] then "20" else "22"
@@ -1579,9 +1315,6 @@ cdclWidgets =
 -- Shared diagrams-lib & lucid2 Helpers
 --------------------------------------------------------------------------------
 
-toDiagPt :: Point -> D.P2 Double
-toDiagPt (Point x y) = canvasPt x y
-
 diagGraphEdge
   :: ThemePalette
   -> Bool
@@ -1590,21 +1323,18 @@ diagGraphEdge
   -> ImplicationNode
   -> SlideDiagram
 diagGraphEdge pal isCross isBad u v =
-  let (col, sw, dashed)
-        | isBad = (parseCssColour pal.red, 3.2, True)
-        | isCross = (parseCssColour pal.purple, 2.8, False)
-        | otherwise = (parseCssColour pal.muted, 1.6, False)
-      baseShaft = mempty # D.lc col # D.lwL sw
-      shaftSty = if dashed then baseShaft # D.dashingL [5, 3] 0 else baseShaft
-      opts =
-        D.with
-          { D._headLength = D.local 9
-          , D._headGap = D.local 21
-          , D._tailGap = D.local 20
-          , D._shaftStyle = shaftSty
-          , D._headStyle = mempty # D.fc col # D.lc col
+  let (col, sw, dash)
+        | isBad = (parseCssColour pal.red, 3.2, [5, 3])
+        | isCross = (parseCssColour pal.purple, 2.8, [])
+        | otherwise = (parseCssColour pal.muted, 1.6, [])
+      sty =
+        (defaultDiagramArrowStyle col)
+          { strokeWidth = sw
+          , headGap = 21
+          , tailGap = 20
+          , dashPattern = dash
           }
-   in D.arrowBetween' opts (toDiagPt u.pos) (toDiagPt v.pos)
+   in diagramArrowBetween sty (canvasPoint u.pos) (canvasPoint v.pos)
 
 diagCutNode
   :: ThemePalette -> Bool -> Bool -> ImplicationNode -> SlideDiagram
@@ -1648,7 +1378,7 @@ diagCutNode pal isConflictSide isFrontier n =
               # D.fc (parseCssColour pal.muted)
               # canvasMoveTo 0 29
           else mempty
-   in (body <> halo <> lvlBadge) # D.moveTo (toDiagPt n.pos)
+   in (body <> halo <> lvlBadge) # D.moveTo (canvasPoint n.pos)
 
 diagResNode
   :: ThemePalette -> Maybe (Colour Double) -> ImplicationNode -> SlideDiagram
@@ -1683,7 +1413,7 @@ diagResNode pal mHighlight n =
             # D.fc fillCol
             # D.lc strokeCol
             # D.lwL (if n.isDecision then 2.5 else 1.8)
-   in (body <> halo) # D.moveTo (toDiagPt n.pos)
+   in (body <> halo) # D.moveTo (canvasPoint n.pos)
 
 litHtml :: Int -> Html ()
 litHtml n

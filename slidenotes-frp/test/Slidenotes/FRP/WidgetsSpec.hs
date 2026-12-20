@@ -11,12 +11,12 @@ import Data.Text.Lazy qualified as TL
 import Graphics.Svg ((<<-))
 import Graphics.Svg qualified as Svg
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, testCase)
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
 import Slidenotes.Core.Geometry (pattern Point)
 import Slidenotes.Core.Types (StepDirection (..))
 import Slidenotes.FRP.Scene
-import Slidenotes.FRP.StepCanvas (runWidgetFrames)
+import Slidenotes.FRP.StepCanvas (holdStep, pairWithFrame, runWidgetFrames)
 import Slidenotes.FRP.Types
 import Slidenotes.FRP.Widgets
 
@@ -171,4 +171,29 @@ test_widgets =
         assertBool
           "default preserveAspectRatio injected"
           ("preserveAspectRatio=\"xMidYMid meet\"" `T.isInfixOf` rendered)
+    , testCase "canvasPoint, pointInPolygon, diagramArrowBetween, svg helpers, and resolveThemeColor" $ do
+        canvasPoint (Point 12 34) @?= canvasPt 12 34
+        let sq = [Point 0 0, Point 10 0, Point 10 10, Point 0 10]
+        pointInPolygon sq (Point 5 5) @?= True
+        pointInPolygon sq (Point 15 5) @?= False
+        pointInPolygon [Point 0 0, Point 10 10] (Point 5 5) @?= False
+        svgPointsAttr [Point 1 2, Point 3.5 4] @?= "1.00,2.00 3.50,4.00"
+        let mkHtml = TL.toStrict (Svg.renderText (svgArrowMarker "m1" "#ff0000"))
+        assertBool "svgArrowMarker emits id and fill" ("id=\"m1\"" `T.isInfixOf` mkHtml && "fill=\"#ff0000\"" `T.isInfixOf` mkHtml)
+        let arrDia =
+              diagramArrowBetween
+                (defaultDiagramArrowStyle (parseCssColour defaultPalette.accent))
+                  { headGap = 4
+                  , tailGap = 4
+                  , dashPattern = [4, 2]
+                  }
+                (canvasPt 10 10)
+                (canvasPt 90 10)
+            arrSvg = TL.toStrict (Svg.renderText (renderDiagram (canvasSvgOptions 100 40) arrDia))
+        assertBool "diagramArrowBetween renders SVG path" ("<path" `T.isInfixOf` arrSvg)
+        resolveThemeColor defaultPalette "green" @?= defaultPalette.green
+        resolveThemeColor defaultPalette "danger" @?= defaultPalette.red
+        resolveThemeColor defaultPalette "#123456" @?= "#123456"
+        let paired = holdStep (* 10) `pairWithFrame` (\n fr -> n + round fr.width)
+        runWidgetFrames paired [defaultWidgetFrame{click = 2, width = 100}] @?= [120]
     ]

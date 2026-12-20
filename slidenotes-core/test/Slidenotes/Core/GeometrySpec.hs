@@ -86,4 +86,44 @@ test_geometry =
         nearZero (V2 0 0 :: V2 Double) @?= True
         (a .+^ V2 1 2) @?= Point 4 6
         (P (V2 3 4)) @?= a
+    , testCase "2D segment distance, intersection, trimming, and loop detection" $ do
+        pointToSegmentDist (Point 5 3) (Point 0 0) (Point 10 0) @?= 3
+        pointToSegmentDist (Point 13 4) (Point 0 0) (Point 10 0) @?= 5
+        pointToSegmentDist (Point 3 4) (Point 0 0) (Point 0 0) @?= 5
+        segmentsIntersect (Point 0 0) (Point 10 10) (Point 0 10) (Point 10 0) @?= True
+        segmentsIntersect (Point 0 0) (Point 10 0) (Point 5 0) (Point 15 0) @?= True
+        segmentsIntersect (Point 0 0) (Point 4 0) (Point 6 0) (Point 10 0) @?= False
+        segmentIntersection (Point 0 0) (Point 10 10) (Point 0 10) (Point 10 0)
+          @?= Just (Point 5 5)
+        segmentIntersection (Point 0 0) (Point 10 0) (Point 10 0) (Point 10 10)
+          @?= Nothing
+        trimSegment 2 3 (Point 0 0) (Point 10 0) @?= (Point 2 0, Point 7 0)
+        unitOr (V2 0 0) (V2 1 0) @?= V2 1 0
+        polyArcLength [Point 0 0, Point 3 4, Point 3 14] @?= 15
+        let lasso = [Point 0 5, Point 10 5, Point 10 0, Point 5 0, Point 5 10]
+        assertBool "finds self-intersection loop" (findSelfIntersectionLoop lasso /= Nothing)
+    , testCase "closeStrokeToPolygon closes unobstructed strokes and rejects trapped endpoints" $ do
+        let obs =
+              PartitionObstacles
+                { frame = Rect{x = -20, y = -20, w = 140, h = 140}
+                , segments = [(Point 20 50, Point 80 50)]
+                , circles = [(Point 20 50, 10), (Point 80 50, 10)]
+                }
+            clearStroke = [Point 50 10, Point 50 90]
+            trappedBox =
+              PartitionObstacles
+                { frame = Rect{x = -20, y = -20, w = 140, h = 140}
+                , segments =
+                    [ (Point 10 10, Point 90 10)
+                    , (Point 90 10, Point 90 90)
+                    , (Point 90 90, Point 10 90)
+                    , (Point 10 90, Point 10 10)
+                    ]
+                , circles = []
+                }
+        assertBool
+          "clear stroke closes to polygon"
+          (closeStrokeToPolygon defaultPartitionConfig obs clearStroke /= Nothing)
+        closeStrokeToPolygon defaultPartitionConfig trappedBox [Point 40 40, Point 60 60]
+          @?= Nothing
     ]

@@ -59,6 +59,7 @@ library
   exposed-modules:
     Slidenotes.FRP
     Slidenotes.FRP.Easing
+    Slidenotes.FRP.Interaction
     Slidenotes.FRP.Scene
     Slidenotes.FRP.StepCanvas
     Slidenotes.FRP.Types
@@ -72,6 +73,7 @@ library
     containers >=0.6 && <0.9,
     diagrams-lib >=1.5 && <1.7,
     diagrams-svg >=1.5 && <1.6,
+    dlist >=1.0 && <1.1,
     dunai >=0.13 && <0.15,
     lucid2 >=0.0.2022 && <0.1,
     slidenotes-core >=0.1 && <0.2,
@@ -93,6 +95,7 @@ test-suite slidenotes-frp-test
   -- cabal-gild: discover test --exclude=test/Test.hs
   other-modules:
     Slidenotes.FRP.EasingSpec
+    Slidenotes.FRP.InteractionSpec
     Slidenotes.FRP.StepCanvasSpec
     Slidenotes.FRP.WidgetsSpec
 

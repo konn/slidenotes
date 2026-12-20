@@ -6,6 +6,7 @@ module Slidenotes.FRP.StepCanvas
   , stepLerp
   , stepValue
   , holdStep
+  , pairWithFrame
   , State
   , statefulWidget
   , statefulWidget'
@@ -14,7 +15,7 @@ module Slidenotes.FRP.StepCanvas
   )
 where
 
-import Control.Arrow ((>>>))
+import Control.Arrow ((&&&), (>>>))
 import Control.Monad.Trans.State.Strict (State, runState)
 import Data.Functor.Identity (Identity, runIdentity)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -157,6 +158,11 @@ stepValue durSec ease targetAtClick =
 -- | Pure click-indexed discrete signal.
 holdStep :: (Int -> a) -> WidgetMSF a
 holdStep f = arr (f . (.click))
+
+-- | Combine a 'WidgetMSF' signal with the current 'WidgetFrame' (e.g., to
+-- access responsive @frame.width@, @frame.height@, and @frame.palette@).
+pairWithFrame :: WidgetMSF a -> (a -> WidgetFrame -> b) -> WidgetMSF b
+pairWithFrame msf f = (msf &&& arr id) >>> arr (uncurry f)
 
 -- | Lift a strict 'State' transition @(WidgetFrame -> State s a)@ into a
 -- stateful Dunai 'WidgetMSF'. Ideal for interactive canvas/SVG widgets that

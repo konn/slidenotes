@@ -28,6 +28,8 @@ import Slidenotes.FRP
   , statefulWidget'
   , stepProgress
   , stepValue
+  , pairWithFrame
+  , resolveThemeColor
   , runWidgetFrames
   )
 ```
@@ -45,7 +47,7 @@ Each mounted widget receives a `WidgetFrame` on slide mount, click step, resize,
 
 ## 2. The `StepCanvas` Presentation Invariant
 
-Always use `stepProgress`, `stepLerp`, or `stepValue` from `Slidenotes.FRP.StepCanvas` for click-driven motion:
+Always use `stepProgress`, `stepLerp`, or `stepValue` from `Slidenotes.FRP.StepCanvas` for click-driven motion (combined with `pairWithFrame` when rendering needs `frame.width`, `frame.height`, or `frame.palette`):
 - On `StepForward`: interpolates smoothly over `durSec` using the chosen `Easing` (`easeOutCubic`, `easeInOutQuad`, `easeOutBack`, etc.).
 - On `StepBackward` or `StepJump`: snaps immediately to the target state (so rewinding or `?print` PDF export never gets stuck mid-transition).
 
@@ -135,7 +137,33 @@ myRegistry =
 
 ---
 
-## 4. Testing Widgets Purely on Native GHC
+## 4. Built-In Geometry, Interaction & Scene Helpers
+
+Before writing boilerplate geometry or state-machine code in a deck package, check the generic helpers re-exported by `Slidenotes.Core.Geometry` and `Slidenotes.FRP`:
+
+### 2D Geometry (`Slidenotes.Core.Geometry`)
+
+- **`Point` & `linear` primitives:** `type Point = Linear.Affine.Point V2 Double` (identical to `diagrams-lib`'s `P2 Double`), with bidirectional `pattern Point x y` (enable `PatternSynonyms`). Re-exports `linear` operations including `distanceA`, `dot`, `crossZ`, `quadrance`, `nearZero`, `(.+^)`, `(.-.)`, and `(.-^)`.
+- **Segment, polyline & partition helpers:** `pointToSegmentDist`, `segmentsIntersect`, `segmentIntersection`, `polyArcLength`, `trimSegment`, `unitOr`, `findSelfIntersectionLoop`, `closeStrokeToPolygon` (with `PartitionConfig` / `defaultPartitionConfig` / `PartitionObstacles`), and `escapeToRectFrame`.
+
+### Interaction & Step Combinators (`Slidenotes.FRP.Interaction`, `Slidenotes.FRP.StepCanvas`)
+
+- **`FreehandStroke`:** `DList`-backed O(1)-append pointer stroke (`emptyStroke`, `strokeFromPoints`, `strokePoints`) updated via `applyStrokeEvent minDist` with distance thinning.
+- **`HoverPinState`:** Transient `WEHover` paired with click-to-pin toggle (`WEAction "pin:<id>"` / `"clear"`), lifted directly via `hoverPinWidget`.
+- **`InteractiveStep`:** Discrete step state synced with both slide clicks and local `"prev"` / `"next"` / `"step-<k>"` buttons, lifted directly via `interactiveStepWidget`.
+- **`Slidenotes.FRP.StepCanvas.pairWithFrame`:** Pairs a `WidgetMSF a` signal with the current `WidgetFrame` (`WidgetMSF a -> (a -> WidgetFrame -> b) -> WidgetMSF b`) without manual `Control.Arrow` plumbing.
+
+### Diagrams, SVG & Theme Helpers (`Slidenotes.FRP.Scene`, `Slidenotes.FRP.Types`)
+
+- **`canvasPoint`:** Converts a top-left Y-down `Point` to a `diagrams` `P2 Double` via `D.reflectY`.
+- **`pointInPolygon`:** Even-odd polygon hit test backed by `Diagrams.TwoD.Path.isInsideEvenOdd` (partially apply `pointInPolygon poly` to reuse the loop across queries).
+- **`diagramArrowBetween`:** Draws styled directed arrows wrapping `D.arrowBetween'` via `DiagramArrowStyle` / `defaultDiagramArrowStyle`.
+- **`svgArrowMarker` & `svgPointsAttr`:** Typed `svg-builder` arrowhead `<marker>` definition and SVG `points` attribute formatter (`"x1,y1 x2,y2 ..."`).
+- **`resolveThemeColor` (`Slidenotes.FRP.Types`):** Maps semantic color tokens (`"accent"`, `"green"`/`"success"`, `"red"`/`"danger"`, `"amber"`/`"warning"`, `"blue"`, `"purple"`, `"muted"`, `"fg"`, `"bg"`, `"border"`, `"surface"`) against a `ThemePalette`, passing unrecognized CSS colors through unchanged.
+
+---
+
+## 5. Testing Widgets Purely on Native GHC
 
 Because `slidenotes-frp` is 100% browser-independent, test every widget deterministically with `runWidgetFrames` (no browser required!):
 

@@ -1,6 +1,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE RecordWildCards #-}
 
 -- | Declarative vector graphics and @diagrams-svg@ / @lucid2@ bridges for
 -- @slidenotes-frp@. Supports both full @diagrams-lib@ ('Diagram' 'SVG')
@@ -19,15 +20,25 @@ module Slidenotes.FRP.Scene
   , renderDiagramHtml
   , svgCanvasElement
   , svgCanvasHtml
+  , svgArrowMarker
+  , svgPointsAttr
   , renderScene
 
     -- * Top-Left Canvas Coordinates & Crisp Text for @diagrams-lib@
   , SlideDiagram
   , pinCanvas
   , canvasPt
+  , canvasPoint
   , canvasVec
   , canvasMoveTo
   , canvasPolyline
+  , polygonLoop
+  , pointInPolygon
+  , DPath.isInsideEvenOdd
+  , DPath.isInsideWinding
+  , DiagramArrowStyle (..)
+  , defaultDiagramArrowStyle
+  , diagramArrowBetween
   , diagramText
   , diagramAlignedText
   , parseCssColour
@@ -86,6 +97,7 @@ import Diagrams.Backend.SVG (SVG (..))
 import Diagrams.Backend.SVG qualified as DSVG
 import Diagrams.Prelude (Diagram, (#))
 import Diagrams.Prelude qualified as D
+import Diagrams.TwoD.Path qualified as DPath
 import GHC.Generics (Generic)
 import Graphics.Svg ((<<-))
 import Graphics.Svg qualified as Svg
@@ -185,6 +197,11 @@ interactiveSvgOptions w h =
 canvasPt :: Double -> Double -> D.P2 Double
 canvasPt x y = D.p2 (x, -y)
 
+-- | Convert a top-left SVG canvas 'Point' into a @diagrams@ 'D.P2' point via
+-- @diagrams-lib@'s 'D.reflectY'.
+canvasPoint :: Point -> D.P2 Double
+canvasPoint = D.reflectY
+
 -- | Convert a top-left SVG screen displacement @(dx, dy)@ into a @diagrams@
 -- vector (@dy > 0@ points downward).
 canvasVec :: Double -> Double -> D.V2 Double
@@ -200,6 +217,63 @@ canvasPolyline :: [(Double, Double)] -> SlideDiagram
 canvasPolyline pts
   | length pts < 2 = mempty
   | otherwise = D.fromVertices (map (uncurry canvasPt) pts)
+
+-- | Build a closed @diagrams-lib@ polygon loop from 2D vertices, returning
+-- 'Nothing' if fewer than three vertices are supplied.
+polygonLoop :: [Point] -> Maybe (D.Located (D.Trail D.V2 Double))
+polygonLoop pts@(p0 : _ : _ : _) =
+  Just (D.wrapLoop (D.closeLine (D.lineFromVertices pts)) `D.at` p0)
+polygonLoop _ = Nothing
+
+-- | Test whether a 'Point' lies inside a polygon using @diagrams-lib@'s
+-- 'DPath.isInsideEvenOdd'. Partially apply @pointInPolygon poly@ to reuse the
+-- constructed loop across multiple queries.
+pointInPolygon :: [Point] -> Point -> Bool
+pointInPolygon pts = maybe (const False) DPath.isInsideEvenOdd (polygonLoop pts)
+
+-- | Compact styling options for 'diagramArrowBetween', wrapping
+-- @diagrams-lib@'s 'D.arrowBetween''.
+data DiagramArrowStyle = DiagramArrowStyle
+  { color :: !(Colour Double)
+  , strokeWidth :: !Double
+  , headLength :: !Double
+  , headGap :: !Double
+  , tailGap :: !Double
+  , dashPattern :: ![Double]
+  }
+  deriving stock (Show, Eq)
+
+-- | Default arrow styling for directed graphs in @diagrams-lib@.
+defaultDiagramArrowStyle :: Colour Double -> DiagramArrowStyle
+defaultDiagramArrowStyle col =
+  DiagramArrowStyle
+    { color = col
+    , strokeWidth = 2.0
+    , headLength = 9
+    , headGap = 0
+    , tailGap = 0
+    , dashPattern = []
+    }
+
+-- | Draw a styled directed arrow between two @diagrams@ points using
+-- @diagrams-lib@'s 'D.arrowBetween''.
+diagramArrowBetween
+  :: DiagramArrowStyle -> D.P2 Double -> D.P2 Double -> SlideDiagram
+diagramArrowBetween sty p0 p1 =
+  let baseShaft = mempty # D.lc sty.color # D.lwL sty.strokeWidth
+      shaftSty =
+        if null sty.dashPattern
+          then baseShaft
+          else baseShaft # D.dashingL sty.dashPattern 0
+      opts =
+        D.with
+          { D._headLength = D.local sty.headLength
+          , D._headGap = D.local sty.headGap
+          , D._tailGap = D.local sty.tailGap
+          , D._shaftStyle = shaftSty
+          , D._headStyle = mempty # D.fc sty.color # D.lc sty.color
+          }
+   in D.arrowBetween' opts p0 p1
 
 -- | Crisp centered SVG text for @diagrams-svg@ with stroke explicitly disabled
 -- (@# D.lw D.none@) so glyphs never acquire an unwanted black outline.
@@ -257,6 +331,32 @@ svgCanvasElement opts body =
 -- 'svgCanvasElement'.
 svgCanvasHtml :: SvgOptions -> Svg.Element -> Html ()
 svgCanvasHtml opts = svgToHtml . svgCanvasElement opts
+
+-- | Build a typed @svg-builder@ arrowhead @<marker>@ element with id @markerId@
+-- and fill @fillColor@ (e.g. @"context-stroke"@ or a theme color).
+svgArrowMarker :: Text -> Text -> Svg.Element
+svgArrowMarker markerId fillColor =
+  Svg.marker_
+    [ Svg.Id_ <<- markerId
+    , Svg.ViewBox_ <<- "0 0 10 10"
+    , Svg.RefX_ <<- "8.5"
+    , Svg.RefY_ <<- "5"
+    , Svg.MarkerWidth_ <<- "6.5"
+    , Svg.MarkerHeight_ <<- "6.5"
+    , Svg.Orient_ <<- "auto-start-reverse"
+    ]
+    ( Svg.path_
+        [ Svg.D_ <<- "M 0 1.2 L 9.2 5 L 0 8.8 Z"
+        , Svg.Fill_ <<- fillColor
+        ]
+        :: Svg.Element
+    )
+
+-- | Format a list of 'Point's into an SVG @points@ attribute value
+-- (@"x1,y1 x2,y2 ..."@).
+svgPointsAttr :: [Point] -> Text
+svgPointsAttr pts =
+  T.intercalate " " [fmtD px <> "," <> fmtD py | Point px py <- pts]
 
 -- | Render a @diagrams-lib@ 'SlideDiagram' to a typed @svg-builder@
 -- 'Svg.Element' fitted to @(width, height)@. Managed @viewBox@/@width@/@height@
@@ -550,7 +650,7 @@ withFill :: Text -> Scene -> Scene
 withFill c = SceneStyled (\s -> s{fill = Just c})
 
 withStrokeWidth :: Double -> Scene -> Scene
-withStrokeWidth w = SceneStyled (\s -> s{strokeWidth = w})
+withStrokeWidth w = SceneStyled (\Style{..} -> Style{strokeWidth = w, ..})
 
 withOpacity :: Double -> Scene -> Scene
 withOpacity o = SceneStyled (\s -> s{opacity = max 0 (min 1 o)})
@@ -577,24 +677,7 @@ renderSceneBody :: Scene -> Svg.Element
 renderSceneBody scene = arrowDefs <> go defaultStyle scene
   where
     arrowDefs :: Svg.Element
-    arrowDefs =
-      Svg.defs_
-        []
-        ( Svg.marker_
-            [ Svg.Id_ <<- "sn-frp-arrow"
-            , Svg.ViewBox_ <<- "0 0 10 10"
-            , Svg.RefX_ <<- "8.5"
-            , Svg.RefY_ <<- "5"
-            , Svg.MarkerWidth_ <<- "7"
-            , Svg.MarkerHeight_ <<- "7"
-            , Svg.Orient_ <<- "auto-start-reverse"
-            ]
-            ( Svg.path_
-                [ Svg.D_ <<- "M 0 1.5 L 9 5 L 0 8.5 z"
-                , Svg.Fill_ <<- "context-stroke"
-                ]
-            )
-        )
+    arrowDefs = Svg.defs_ [] (svgArrowMarker "sn-frp-arrow" "context-stroke")
 
     go :: Style -> Scene -> Svg.Element
     go _ SceneEmpty = mempty
@@ -640,11 +723,7 @@ renderSceneBody scene = arrowDefs <> go defaultStyle scene
         )
     go st (ScenePolyline pts) =
       Svg.polyline_
-        ( [ Svg.Points_
-              <<- T.intercalate " " [fmtD px <> "," <> fmtD py | Point px py <- pts]
-          ]
-            <> svgStyleAttrs st
-        )
+        ([Svg.Points_ <<- svgPointsAttr pts] <> svgStyleAttrs st)
     go st (SceneQuad p0 p1 p2) =
       Svg.path_
         ( [ Svg.D_

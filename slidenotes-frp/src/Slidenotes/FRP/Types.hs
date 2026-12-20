@@ -8,6 +8,7 @@ module Slidenotes.FRP.Types
   , defaultPalette
   , chalkboardPalette
   , paletteForTheme
+  , resolveThemeColor
   , WidgetEvent (..)
   , WidgetFrame (..)
   , defaultWidgetFrame
@@ -93,6 +94,28 @@ paletteForTheme :: Text -> ThemePalette
 paletteForTheme name = case T.toLower (T.strip name) of
   "chalkboard" -> chalkboardPalette
   _ -> defaultPalette
+
+-- | Resolve a semantic color token (@"green"@, @"blue"@, @"amber"@, @"purple"@,
+-- @"red"@, @"accent"@, @"muted"@, @"fg"@, @"bg"@, @"border"@, @"surface"@)
+-- against a 'ThemePalette', passing any unrecognized CSS color string through
+-- unchanged.
+resolveThemeColor :: ThemePalette -> Text -> Text
+resolveThemeColor pal key = case T.toLower (T.strip key) of
+  "fg" -> pal.fg
+  "bg" -> pal.bg
+  "accent" -> pal.accent
+  "muted" -> pal.muted
+  "red" -> pal.red
+  "danger" -> pal.red
+  "blue" -> pal.blue
+  "green" -> pal.green
+  "success" -> pal.green
+  "amber" -> pal.amber
+  "warning" -> pal.amber
+  "purple" -> pal.purple
+  "border" -> pal.border
+  "surface" -> pal.surface
+  _ -> key
 
 -- | Per-frame input delivered to a Dunai 'WidgetMSF' by the Miso runtime (or
 -- deterministic test harness). Includes measured logical-canvas anchor
