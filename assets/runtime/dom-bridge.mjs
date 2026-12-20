@@ -1620,11 +1620,23 @@ export function installSnBridge() {
       return tpl ? tpl.innerHTML : "";
     },
 
-    mountPresenterNotes(slideIdx) {
+    mountPresenterNotes(slideIdx, macrosJson) {
       const host = document.getElementById("sn-presenter-notes");
       if (!host) return;
       const tpl = document.querySelector(`.sn-notes-template[data-slide="${slideIdx}"]`);
-      host.innerHTML = tpl ? tpl.innerHTML : "<p class=\"sn-muted\">No speaker notes for this slide.</p>";
+      if (!tpl) {
+        host.innerHTML = "<p class=\"sn-muted\">No speaker notes for this slide.</p>";
+        return;
+      }
+      host.innerHTML = "";
+      host.appendChild(tpl.content.cloneNode(true));
+      let macros = {};
+      try {
+        macros = JSON.parse(macrosJson || "{}");
+      } catch (_e) {
+        macros = {};
+      }
+      renderMathIn(host, macros);
     },
 
     setToolFlags(laserOn, inkOn) {

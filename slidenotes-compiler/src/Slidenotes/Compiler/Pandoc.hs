@@ -601,18 +601,31 @@ lowerSlideBlocks baseDir slideIdx readerOpts writerOpts policy blocks = do
       (bs', st2) <- goBlocks pol depth st1 bs
       pure (mb' <> bs', st2)
 
+    nonIncrementalPolicy :: ListPolicy -> ListPolicy
+    nonIncrementalPolicy pol =
+      ListPolicy
+        { incremental = False
+        , depth = pol.depth
+        , animation = pol.animation
+        }
+
+    lowerNotes :: ListPolicy -> [Block] -> IO [Block]
+    lowerNotes pol bs =
+      fst <$> goBlocks (nonIncrementalPolicy pol) 0 emptyLowerState bs
+
     goBlock
       :: ListPolicy -> Int -> LowerState -> Block -> IO ([Block], LowerState)
     goBlock pol depth st = \case
       Div (_, cls, _) inner
         | "notes" `elem` cls -> do
-            (inner', st1) <- goBlocks pol depth st inner
-            pure ([], st1{notes = st1.notes <> inner'})
+            inner' <- lowerNotes pol inner
+            pure ([], st{notes = st.notes <> inner'})
       RawBlock (Format "html") raw
         | Just noteText <- extractHtmlComment raw ->
             case Pandoc.runPure (Pandoc.readMarkdown readerOpts noteText) of
-              Right (Pandoc _ noteBs) ->
-                pure ([], st{notes = st.notes <> noteBs})
+              Right (Pandoc _ noteBs) -> do
+                noteBs' <- lowerNotes pol noteBs
+                pure ([], st{notes = st.notes <> noteBs'})
               Left _ -> pure ([], st)
         | Just cssText <- extractStyleTag raw ->
             pure ([], addScopedCss cssText st)

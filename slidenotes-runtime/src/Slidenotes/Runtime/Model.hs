@@ -191,24 +191,37 @@ stepBackward st
        in setNav prevIdx (ClickIndex prevClicks) StepBackward st.breadcrumbs st
   | otherwise = st
 
--- | Jump to the initial state (click 0) of the current slide.
+-- | Jump to the initial state (click 0) of the current slide. If already at
+-- the initial state, move to the final state of the previous slide.
 slideStart :: RuntimeState -> RuntimeState
 slideStart st
   | st.slideCount <= 0 = st
-  | otherwise =
+  | st.click.unClickIndex > 0 =
       setNav st.slide (ClickIndex 0) StepJump st.breadcrumbs st
+  | st.slide.unSlideIndex > 0 =
+      let prevIdx = SlideIndex (st.slide.unSlideIndex - 1)
+          prevClicks = maybe 0 (.clicksTotal) (slideMetaAt st.manifest prevIdx)
+       in setNav prevIdx (ClickIndex prevClicks) StepJump st.breadcrumbs st
+  | otherwise = st
 
--- | Jump to the final state (all clicks revealed) of the current slide.
+-- | Jump to the final state (all clicks revealed) of the current slide. If
+-- already at the final state, move to the initial state (click 0) of the next
+-- slide.
 slideEnd :: RuntimeState -> RuntimeState
 slideEnd st
   | st.slideCount <= 0 = st
-  | otherwise =
+  | st.click.unClickIndex < total =
+      setNav st.slide (ClickIndex total) StepJump st.breadcrumbs st
+  | st.slide.unSlideIndex + 1 < st.slideCount =
       setNav
-        st.slide
-        (ClickIndex (currentSlideClicks st))
+        (SlideIndex (st.slide.unSlideIndex + 1))
+        (ClickIndex 0)
         StepJump
         st.breadcrumbs
         st
+  | otherwise = st
+  where
+    total = currentSlideClicks st
 
 -- | Jump to the first slide (slide 0, click 0).
 firstSlide :: RuntimeState -> RuntimeState

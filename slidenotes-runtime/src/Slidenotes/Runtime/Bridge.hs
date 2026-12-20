@@ -289,11 +289,14 @@ toggleFullscreen = do
   bridge <- jsg "__snBridge"
   void $ bridge # "toggleFullscreen" $ ()
 
--- | Populate @#sn-presenter-notes@ from the active slide's notes template.
-mountPresenterNotes :: SlideIndex -> IO ()
-mountPresenterNotes (SlideIndex sIdx) = do
+-- | Populate @#sn-presenter-notes@ from the active slide's notes template and
+-- render any KaTeX math using the deck's macro dictionary.
+mountPresenterNotes :: SlideIndex -> Map Text Text -> IO ()
+mountPresenterNotes (SlideIndex sIdx) macros = do
   bridge <- jsg "__snBridge"
-  void $ bridge # "mountPresenterNotes" $ [sIdx]
+  let macrosJson :: MisoString
+      macrosJson = ms (TE.decodeUtf8 (BSL.toStrict (Aeson.encode macros)))
+  void $ bridge # "mountPresenterNotes" $ (sIdx, macrosJson)
 
 -- | Toggle interactive browser laser pointer and ink drawing cursors/handlers.
 setToolFlags :: Bool -> Bool -> IO ()

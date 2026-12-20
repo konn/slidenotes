@@ -125,13 +125,29 @@ test_runtime_model =
         stPen.inkActive @?= True
         let stMid = jumpTo (SlideIndex 1) (ClickIndex 1) st0
             stStart = applyShortcutAction ActSlideStart stMid
+            stStartAgain = applyShortcutAction ActSlideStart stStart
+            stStartAtZero = applyShortcutAction ActSlideStart st0
             stEnd = applyShortcutAction ActSlideEnd stMid
+            stEndAgain = applyShortcutAction ActSlideEnd stEnd
+            stLastFinal = jumpTo (SlideIndex 2) (ClickIndex 4) st0
+            stEndAtLast = applyShortcutAction ActSlideEnd stLastFinal
             stFirst = applyShortcutAction ActFirstSlide stMid
             stLast = applyShortcutAction ActLastSlide stMid
         (stStart.slide, stStart.click, stStart.direction) @?= (SlideIndex 1, ClickIndex 0, StepJump)
+        (stStartAgain.slide, stStartAgain.click, stStartAgain.direction) @?= (SlideIndex 0, ClickIndex 3, StepJump)
+        (stStartAtZero.slide, stStartAtZero.click) @?= (SlideIndex 0, ClickIndex 0)
         (stEnd.slide, stEnd.click, stEnd.direction) @?= (SlideIndex 1, ClickIndex 2, StepJump)
+        (stEndAgain.slide, stEndAgain.click, stEndAgain.direction) @?= (SlideIndex 2, ClickIndex 0, StepJump)
+        (stEndAtLast.slide, stEndAtLast.click) @?= (SlideIndex 2, ClickIndex 4)
         (stFirst.slide, stFirst.click, stFirst.direction) @?= (SlideIndex 0, ClickIndex 0, StepJump)
         (stLast.slide, stLast.click, stLast.direction) @?= (SlideIndex 2, ClickIndex 0, StepJump)
+        -- On a 0-click slide (initial == final), slideStart -> prev final, slideEnd -> next initial
+        let mZero = mkManifest [2, 0, 3]
+            stZero = jumpTo (SlideIndex 1) (ClickIndex 0) (initialRuntimeState mZero ModeNormal)
+            stZeroUp = applyShortcutAction ActSlideStart stZero
+            stZeroDown = applyShortcutAction ActSlideEnd stZero
+        (stZeroUp.slide, stZeroUp.click, stZeroUp.direction) @?= (SlideIndex 0, ClickIndex 2, StepJump)
+        (stZeroDown.slide, stZeroDown.click, stZeroDown.direction) @?= (SlideIndex 2, ClickIndex 0, StepJump)
     , testCase "parses ?print query modes and #slide/#s=3&c=2 hashes" $ do
         parseQueryAndHash "?print" ""
           @?= (ModePrint PrintFinal, Nothing, Nothing)

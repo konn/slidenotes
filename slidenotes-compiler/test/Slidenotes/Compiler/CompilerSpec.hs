@@ -310,6 +310,43 @@ test_compiler =
             assertBool "table cell math lowered to sn-math" ("sn-math sn-math-inline" `T.isInfixOf` cr.html)
             assertBool "Decide macro preserved inside sn-math" ("\\Decide\\; 1" `T.isInfixOf` cr.html)
             assertBool "no fallback Pandoc math inline span left" (not ("class=\"math inline\"" `T.isInfixOf` cr.html))
+    , testCase "speaker notes lower Markdown and math without inheriting incremental clicks" $ do
+        let md =
+              T.unlines
+                [ "---"
+                , "incremental: true"
+                , "---"
+                , ""
+                , "## Incremental Slide"
+                , ""
+                , "- Slide point A"
+                , "- Slide point B"
+                , ""
+                , "::: notes"
+                , "- Note item 1 with $x^2 + y^2$"
+                , "- Note item 2 with **bold**"
+                , ":::"
+                , ""
+                , "<!--"
+                , "HTML comment note with $\\alpha + \\beta$"
+                , "-->"
+                ]
+        res <- compileDeckText defaultCompileOptions md
+        case res of
+          Left err -> assertFailure (T.unpack err)
+          Right cr -> do
+            case cr.manifest.slides of
+              [s1] -> do
+                s1.clicksTotal @?= 2
+                s1.hasNotes @?= True
+                let (_, afterNotes) = T.breakOn "sn-notes-template" cr.html
+                    (notesSection, _) = T.breakOn "</template>" afterNotes
+                assertBool "notes template emitted" (not (T.null notesSection))
+                assertBool "notes markdown bold rendered" ("<strong>bold</strong>" `T.isInfixOf` notesSection)
+                assertBool "notes math lowered to sn-math" ("sn-math sn-math-inline" `T.isInfixOf` notesSection)
+                assertBool "html comment math lowered to sn-math" ("\\alpha + \\beta" `T.isInfixOf` notesSection)
+                assertBool "notes bullets are not incremental clicks" (not ("sn-click" `T.isInfixOf` notesSection))
+              _ -> assertFailure "Expected 1 slide"
     , goldenVsStringDiff
         "golden: welcome.md -> prerendered static HTML"
         (\ref new -> ["diff", "-u", ref, new])

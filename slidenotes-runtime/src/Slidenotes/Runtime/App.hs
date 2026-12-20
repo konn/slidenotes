@@ -133,10 +133,10 @@ updateModel pool registryRef = \case
             st.direction
             tr
             st.manifest.macros
-          mountPresenterNotes st.slide
+          mountPresenterNotes st.slide st.manifest.macros
           setToolFlags st.laserActive st.inkActive
       ModeRemote ->
-        io_ (mountPresenterNotes st.slide)
+        io_ (mountPresenterNotes st.slide st.manifest.macros)
       _ ->
         io_ $ do
           registry <- readIORef registryRef
@@ -247,7 +247,7 @@ updateModel pool registryRef = \case
             next.viewportHeight
     case next.mode of
       ModePrint _ -> pure ()
-      ModeRemote -> io_ (mountPresenterNotes next.slide)
+      ModeRemote -> io_ (mountPresenterNotes next.slide next.manifest.macros)
       ModePresenter ->
         io_ $ do
           registry <- readIORef registryRef
@@ -262,7 +262,7 @@ updateModel pool registryRef = \case
             next.direction
             Nothing
             next.manifest.macros
-          mountPresenterNotes next.slide
+          mountPresenterNotes next.slide next.manifest.macros
       _ ->
         io_ $ do
           registry <- readIORef registryRef
@@ -399,11 +399,11 @@ scheduleDomSync shouldBroadcast pool registryRef prev next =
                   lh
                   next.click
                   next.direction
-            mountPresenterNotes next.slide
+            mountPresenterNotes next.slide next.manifest.macros
             maybeBroadcast
         ModeRemote ->
           io_ $ do
-            mountPresenterNotes next.slide
+            mountPresenterNotes next.slide next.manifest.macros
             maybeBroadcast
         _ -> pure ()
 
