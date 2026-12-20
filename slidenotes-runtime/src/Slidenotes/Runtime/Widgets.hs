@@ -47,7 +47,6 @@ import Slidenotes.FRP.Types
   , paletteForTheme
   )
 import Slidenotes.FRP.Widgets (WidgetRegistry, lookupWidget)
-import Slidenotes.Runtime.Canvas (paintWidgetCanvases)
 
 -- | JSON descriptor read from @window.__snBridge.discoverWidgetsJson()@.
 data WidgetDescriptor = WidgetDescriptor
@@ -197,7 +196,6 @@ stepSlideWidgets
                 void
                   $ bridge # "mountWidgetHtml"
                   $ (aw.desc.idx, htmlMs, macrosJson)
-                paintWidgetCanvases aw.desc.idx
                 pure True
         )
         active
@@ -354,6 +352,5 @@ dispatchWidgetEvents
                 void
                   $ bridge # "mountWidgetHtml"
                   $ (aw.desc.idx, htmlMs, macrosJson)
-                paintWidgetCanvases aw.desc.idx
       )
       active

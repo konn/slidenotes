@@ -17,7 +17,9 @@ where
 
 import Control.Concurrent (forkIO, killThread)
 import Control.Exception (SomeException, catch, finally)
-import Control.Monad (when)
+import Control.Monad (foldM, when)
+import Data.Bits (xor)
+import Data.ByteString qualified as BS
 import Data.IORef
   ( IORef
   , atomicModifyIORef'
@@ -30,6 +32,8 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
+import Data.Word (Word64)
+import Numeric (showHex)
 import System.Directory
   ( copyFile
   , createDirectoryIfMissing
@@ -129,12 +133,25 @@ tryBuildDeckToDir fmtDiag mdPath outDir = do
         then pure (Left (T.unlines diagLines))
         else do
           createDirectoryIfMissing True outDir
-          TIO.writeFile (outDir </> "index.html") cr.html
           bundleDeckAssets
             (takeDirectory mdPath)
             cr.manifest.config.theme
             outDir
-          pure (Right cr)
+          rtHash <-
+            hashFilesHex
+              [ outDir </> "runtime" </> "slidenotes-runtime.wasm"
+              , outDir </> "runtime" </> "ghc_wasm_jsffi.js"
+              , outDir </> "runtime" </> "dom-bridge.mjs"
+              , outDir </> "runtime" </> "boot.mjs"
+              ]
+          cssHash <-
+            hashFilesHex
+              [ outDir </> "base.css"
+              , outDir </> "theme.css"
+              ]
+          let stampedHtml = stampAssetHashes rtHash cssHash cr.html
+          TIO.writeFile (outDir </> "index.html") stampedHtml
+          pure (Right cr{html = stampedHtml})
 
 -- | Copy base + theme + custom CSS into @outDir@ (fast path for CSS-only HMR).
 bundleCssAssets :: FilePath -> Text -> FilePath -> IO ()
@@ -596,3 +613,54 @@ copyDirectoryRecursive srcDir dstDir = do
             when isFile (copyFile src dst)
     )
     entries
+
+-- | Compute a deterministic 64-bit FNV-1a hex fingerprint across all existing
+-- files in the list so static hosts / mobile browsers (e.g. iOS Safari) never
+-- serve mismatched @.wasm@ / @ghc_wasm_jsffi.js@ or stale CSS from cache.
+hashFilesHex :: [FilePath] -> IO (Maybe Text)
+hashFilesHex paths = do
+  (foundAny, h) <- foldM stepFile (False, 14695981039346656037 :: Word64) paths
+  if foundAny
+    then
+      let raw = showHex h ""
+          padded = replicate (max 0 (16 - length raw)) '0' <> raw
+       in pure (Just (T.pack padded))
+    else pure Nothing
+  where
+    fnvPrime :: Word64
+    fnvPrime = 1099511628211
+
+    stepFile :: (Bool, Word64) -> FilePath -> IO (Bool, Word64)
+    stepFile acc@(_, h0) path = do
+      ex <- doesFileExist path
+      if not ex
+        then pure acc
+        else do
+          bs <- BS.readFile path
+          let h1 = BS.foldl' (\h b -> (h `xor` fromIntegral b) * fnvPrime) h0 bs
+              -- Mix file boundary separator to prevent concatenation collisions
+              h2 = (h1 `xor` 0xff) * fnvPrime
+          pure (True, h2)
+
+-- | Append content-hash query parameters (@?v=...@) to runtime and CSS asset
+-- URLs in the compiled @index.html@.
+stampAssetHashes :: Maybe Text -> Maybe Text -> Text -> Text
+stampAssetHashes mRtHash mCssHash html0 =
+  let html1 = case mRtHash of
+        Just h ->
+          T.replace
+            "src=\"runtime/boot.mjs\""
+            ("src=\"runtime/boot.mjs?v=" <> h <> "\"")
+            html0
+        Nothing -> html0
+   in case mCssHash of
+        Just h ->
+          T.replace
+            "href=\"theme.css\""
+            ("href=\"theme.css?v=" <> h <> "\"")
+            ( T.replace
+                "href=\"base.css\""
+                ("href=\"base.css?v=" <> h <> "\"")
+                html1
+            )
+        Nothing -> html1

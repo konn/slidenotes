@@ -1,7 +1,8 @@
 // Browser bootstrapper for slidenotes GHC WebAssembly (Miso 1.15) runtime.
-import { installSnBridge } from "./dom-bridge.mjs";
-
-installSnBridge();
+// Propagates the content-hash query token (?v=...) from boot.mjs to
+// dom-bridge.mjs, ghc_wasm_jsffi.js, and slidenotes-runtime.wasm so mobile
+// browsers (e.g. iOS Safari) never mix a cached .wasm with a newer/older
+// ghc_wasm_jsffi.js, and auto-recovers once with cache:"reload" on LinkError.
 
 function createMinimalWasi(getMemory) {
   const decoder = new TextDecoder("utf-8");
@@ -69,23 +70,37 @@ function createMinimalWasi(getMemory) {
   };
 }
 
-async function boot() {
-  const wasmUrl = new URL("./slidenotes-runtime.wasm", import.meta.url);
-  const jsffiUrl = new URL("./ghc_wasm_jsffi.js", import.meta.url);
+function versionedUrl(relPath, versionToken) {
+  const url = new URL(relPath, import.meta.url);
+  if (versionToken) {
+    url.searchParams.set("v", versionToken);
+  }
+  return url.href;
+}
 
-  const { default: ghcWasmJsffi } = await import(jsffiUrl.href);
+async function loadAndStart(versionToken, forceReload) {
+  const bridgeUrl = versionedUrl("./dom-bridge.mjs", versionToken);
+  const { installSnBridge } = await import(bridgeUrl);
+  installSnBridge();
+
+  const wasmUrl = versionedUrl("./slidenotes-runtime.wasm", versionToken);
+  const jsffiUrl = versionedUrl("./ghc_wasm_jsffi.js", versionToken);
+
+  const [{ default: ghcWasmJsffi }, resp] = await Promise.all([
+    import(jsffiUrl),
+    fetch(wasmUrl, forceReload ? { cache: "reload" } : {}),
+  ]);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch ${wasmUrl}: HTTP ${resp.status}`);
+  }
+
   const instanceExports = {};
   const wasi = createMinimalWasi(() => instanceExports.memory);
-
   const imports = {
     wasi_snapshot_preview1: wasi,
     ghc_wasm_jsffi: ghcWasmJsffi(instanceExports),
   };
 
-  const resp = await fetch(wasmUrl.href);
-  if (!resp.ok) {
-    throw new Error(`Failed to fetch ${wasmUrl.href}: HTTP ${resp.status}`);
-  }
   const bytes = await resp.arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, imports);
   Object.assign(instanceExports, instance.exports);
@@ -95,6 +110,26 @@ async function boot() {
   }
   if (typeof instance.exports.hs_start === "function") {
     instance.exports.hs_start();
+  }
+}
+
+async function boot() {
+  const bootVersion = new URL(import.meta.url).searchParams.get("v") || "";
+  try {
+    await loadAndStart(bootVersion, false);
+  } catch (err) {
+    // Recover once when a browser (e.g. iOS Safari) serves a stale cached
+    // index.html / ghc_wasm_jsffi.js alongside a freshly deployed .wasm binary.
+    if (err instanceof WebAssembly.LinkError) {
+      const recoverToken = `recover-${Date.now()}`;
+      console.warn(
+        "[slidenotes] Wasm/JSFFI version mismatch detected; retrying with cache bust:",
+        recoverToken
+      );
+      await loadAndStart(recoverToken, true);
+      return;
+    }
+    throw err;
   }
 }
 

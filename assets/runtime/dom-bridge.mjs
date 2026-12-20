@@ -549,6 +549,118 @@ function emitWidgetEvent(idx, payload) {
   }
 }
 
+const C2_CAPS = ["butt", "round", "square"];
+const C2_JOINS = ["miter", "round", "bevel"];
+const C2_ALIGNS = ["left", "center", "right"];
+const C2_BASES = ["alphabetic", "middle", "top", "bottom"];
+
+function decodeHtmlAttr(s) {
+  if (!s || s.indexOf("&") === -1) return s;
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function paintCanvas2DElement(canvas, rawJson) {
+  if (!canvas || !rawJson) return;
+  if (canvas.__snLastCmds === rawJson) return;
+  canvas.__snLastCmds = rawJson;
+  let frame;
+  try {
+    frame = JSON.parse(rawJson);
+  } catch (_e) {
+    return;
+  }
+  const w = Number(frame.width) || parseFloat(canvas.getAttribute("data-sn-w")) || 640;
+  const h = Number(frame.height) || parseFloat(canvas.getAttribute("data-sn-h")) || 310;
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  const backingW = Math.max(1, Math.round(w * dpr));
+  const backingH = Math.max(1, Math.round(h * dpr));
+  if (canvas.width !== backingW) canvas.width = backingW;
+  if (canvas.height !== backingH) canvas.height = backingH;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const cmds = frame.commands;
+  if (!Array.isArray(cmds)) return;
+  for (let i = 0; i < cmds.length; i++) {
+    const c = cmds[i];
+    switch (c[0]) {
+      case "sv":
+        ctx.save();
+        break;
+      case "rs":
+        ctx.restore();
+        break;
+      case "tr":
+        ctx.transform(c[1], c[2], c[3], c[4], c[5], c[6]);
+        break;
+      case "bp":
+        ctx.beginPath();
+        break;
+      case "m":
+        ctx.moveTo(c[1], c[2]);
+        break;
+      case "l":
+        ctx.lineTo(c[1], c[2]);
+        break;
+      case "c":
+        ctx.bezierCurveTo(c[1], c[2], c[3], c[4], c[5], c[6]);
+        break;
+      case "z":
+        ctx.closePath();
+        break;
+      case "f":
+        if (c[1] === 1) ctx.fill("evenodd");
+        else ctx.fill();
+        break;
+      case "s":
+        ctx.stroke();
+        break;
+      case "fs":
+        ctx.fillStyle = `rgba(${c[1]},${c[2]},${c[3]},${c[4]})`;
+        break;
+      case "ss":
+        ctx.strokeStyle = `rgba(${c[1]},${c[2]},${c[3]},${c[4]})`;
+        break;
+      case "lw":
+        ctx.lineWidth = c[1];
+        break;
+      case "lc":
+        ctx.lineCap = C2_CAPS[c[1]] || "butt";
+        break;
+      case "lj":
+        ctx.lineJoin = C2_JOINS[c[1]] || "miter";
+        break;
+      case "ld":
+        ctx.setLineDash(c[1] || []);
+        ctx.lineDashOffset = c[2] || 0;
+        break;
+      case "al":
+        ctx.globalAlpha = c[1];
+        break;
+      case "fn":
+        ctx.font = c[1];
+        break;
+      case "ta":
+        ctx.textAlign = C2_ALIGNS[c[1]] || "left";
+        break;
+      case "tb":
+        ctx.textBaseline = C2_BASES[c[1]] || "alphabetic";
+        break;
+      case "ft":
+        ctx.fillText(c[1], c[2], c[3]);
+        break;
+      default:
+        break;
+    }
+  }
+}
+
 function findWidgetIndex(el) {
   const host = document.getElementById("sn-slide-host");
   if (!host || !el) return -1;
@@ -889,26 +1001,56 @@ export function installSnBridge() {
         target.className = "sn-widget-render";
         el.insertBefore(target, el.firstChild);
       }
-      const oldCanvases = Array.from(target.querySelectorAll("canvas[data-sn-canvas-2d]"));
-      if (oldCanvases.length > 0 && html && html.includes("data-sn-canvas-2d")) {
+      const rawHtml = html || "";
+      const hasCanvas2d = rawHtml.includes("data-sn-canvas-2d");
+      const oldCanvases = hasCanvas2d
+        ? Array.from(target.querySelectorAll("canvas[data-sn-canvas-2d]"))
+        : [];
+      if (oldCanvases.length > 0) {
+        const shell = rawHtml.replace(/ data-sn-cmds="[^"]*"/g, "");
+        if (shell === target.__snLastShell) {
+          const matches = Array.from(rawHtml.matchAll(/ data-sn-cmds="([^"]*)"/g));
+          if (matches.length === oldCanvases.length) {
+            for (let i = 0; i < oldCanvases.length; i++) {
+              const decoded = decodeHtmlAttr(matches[i][1]);
+              paintCanvas2DElement(oldCanvases[i], decoded);
+            }
+            return;
+          }
+        }
         const tpl = document.createElement("template");
-        tpl.innerHTML = html;
+        tpl.innerHTML = rawHtml;
         const newCanvases = Array.from(tpl.content.querySelectorAll("canvas[data-sn-canvas-2d]"));
         if (newCanvases.length === oldCanvases.length) {
           for (let i = 0; i < newCanvases.length; i++) {
             const live = oldCanvases[i];
             const fresh = newCanvases[i];
             for (const attr of Array.from(fresh.attributes)) {
-              live.setAttribute(attr.name, attr.value);
+              if (attr.name !== "data-sn-cmds") {
+                live.setAttribute(attr.name, attr.value);
+              }
             }
+            const cmdsJson = fresh.getAttribute("data-sn-cmds") || "";
             fresh.replaceWith(live);
+            paintCanvas2DElement(live, cmdsJson);
           }
           target.replaceChildren(tpl.content);
+          target.__snLastShell = shell;
         } else {
-          target.innerHTML = html || "";
+          target.innerHTML = rawHtml;
+          target.__snLastShell = shell;
+          target.querySelectorAll("canvas[data-sn-canvas-2d]").forEach((c) => {
+            paintCanvas2DElement(c, c.getAttribute("data-sn-cmds") || "");
+          });
         }
       } else {
-        target.innerHTML = html || "";
+        target.innerHTML = rawHtml;
+        target.__snLastShell = hasCanvas2d ? rawHtml.replace(/ data-sn-cmds="[^"]*"/g, "") : null;
+        if (hasCanvas2d) {
+          target.querySelectorAll("canvas[data-sn-canvas-2d]").forEach((c) => {
+            paintCanvas2DElement(c, c.getAttribute("data-sn-cmds") || "");
+          });
+        }
       }
       if (target.querySelector(".sn-math")) {
         let macros = {};

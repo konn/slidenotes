@@ -33,7 +33,7 @@ module CDCL.Widgets
 where
 
 import           Control.Monad                    (when)
-import           Control.Monad.Trans.State.Strict (get, modify')
+import           Control.Monad.Trans.State.Strict (get, modify', put)
 import           Data.Colour                      (Colour)
 import           Data.Colour.SRGB                 (sRGB24)
 import           Data.DList.DNonEmpty             (DNonEmpty)
@@ -61,9 +61,11 @@ import Slidenotes.Core.Geometry   (PartitionObstacles (..), Point, Rect (..),
                                    closeStrokeToPolygon, defaultPartitionConfig,
                                    escapeToRectFrame, pattern Point,
                                    polyArcLength)
-import Slidenotes.FRP.Canvas2D    (CanvasDiagram, InteractiveDiagram, Last,
-                                   canvasDiagramHtml, hitTestCanvas, noHit,
-                                   tagHit)
+import Slidenotes.FRP.Canvas2D    (Canvas2DFrame, CanvasDiagram,
+                                   InteractiveDiagram, Last, canvasDiagramHtml,
+                                   canvasFrameHtml, colourToCanvasColor,
+                                   hitTestCanvas, noHit, overlayCanvasFrame,
+                                   renderCanvas2D, strokeCanvasFrame, tagHit)
 import Slidenotes.FRP.Interaction (FreehandStroke, HoverPinState (..),
                                    activeHoverPin, applyHoverPinWithHitTest,
                                    applyStrokeEvent, emptyHoverPin, emptyStroke,
@@ -385,9 +387,13 @@ multistageObstacles =
 -- Demo 1: Interactive Freehand Cut Playground (CDCLCutDemo)
 --------------------------------------------------------------------------------
 
+type CutGraphKey =
+  (ThemePalette, Set Int, Set Int, Set (Int, Int), Set (Int, Int))
+
 data CutDemoState = CutDemoState
   { stroke       :: !FreehandStroke
   , activePreset :: !(Maybe Text)
+  , cachedGraph  :: !(Maybe (CutGraphKey, Canvas2DFrame, Canvas2DFrame))
   }
   deriving stock (Show, Eq)
 
@@ -396,11 +402,22 @@ presetCutState pts mName =
   CutDemoState
     { stroke = strokeFromPoints pts
     , activePreset = mName
+    , cachedGraph = Nothing
+    }
+
+cutCanvasOpts :: SvgOptions
+cutCanvasOpts =
+  (interactiveSvgOptions 640 310)
+    { fit = SvgFitWidth (Just 232)
+    , cssClass = "sn-cdcl-canvas sn-cdcl-drawable"
+    , ariaLabel = Just "CDCL 含意グラフ カット実験"
     }
 
 -- | Interactive freehand implication-graph Cut playground built purely with
--- @diagrams-lib@ targeting 'Slidenotes.FRP.Canvas2D.Canvas2D' (@Miso.Canvas@)
--- + @lucid2@.
+-- @diagrams-lib@ targeting 'Slidenotes.FRP.Canvas2D.Canvas2D' + @lucid2@.
+-- Caches the @diagrams-lib@ background/edge and vertex 'Canvas2DFrame' layers
+-- across pointer moves so 60fps dragging only rebuilds the lightweight stroke
+-- overlay unless the partition sets actually change.
 cdclCutDemoMSF :: WidgetProps -> WidgetMSF Text
 cdclCutDemoMSF wp =
   let initialPreset = Map.lookup "preset" wp.props
@@ -420,12 +437,34 @@ cdclCutDemoMSF wp =
    in statefulWidget initSt $ \frame -> do
         modify' (\st0 -> foldl applyCutEvent st0 frame.events)
         st1 <- get
-        pure (renderHtml (renderCutDemoHtml frame.palette st1))
+        let strokePts = strokePoints st1.stroke
+            verdict = judgeImplicationCut strokePts
+            (conflictSet, frontierSet, crossingSet, backwardSet) =
+              extractCutHighlightSets verdict
+            key = (frame.palette, conflictSet, frontierSet, crossingSet, backwardSet)
+            (bgEdgesFrame, nodesFrame, nextCache) = case st1.cachedGraph of
+              Just (k, bgF, ndF) | k == key -> (bgF, ndF, st1.cachedGraph)
+              _ ->
+                let (bgF, ndF) =
+                      buildCutGraphLayers
+                        frame.palette
+                        conflictSet
+                        frontierSet
+                        crossingSet
+                        backwardSet
+                 in (bgF, ndF, Just (key, bgF, ndF))
+        put st1{cachedGraph = nextCache}
+        let strokeFrame = buildCutStrokeOverlay frame.palette strokePts verdict
+            composed =
+              bgEdgesFrame
+                `overlayCanvasFrame` strokeFrame
+                `overlayCanvasFrame` nodesFrame
+        pure (renderHtml (renderCutDemoHtml st1.activePreset verdict composed))
 
 applyCutEvent :: CutDemoState -> WidgetEvent -> CutDemoState
 applyCutEvent st ev = case ev of
   WEPointerDown _ ->
-    CutDemoState
+    st
       { stroke = applyStrokeEvent 4 ev st.stroke
       , activePreset = Nothing
       }
@@ -435,24 +474,16 @@ applyCutEvent st ev = case ev of
     st{stroke = applyStrokeEvent 4 ev st.stroke}
   WEPointerHover _ -> st
   WEAction act -> case act of
-    "preset-A"    -> presetCutState presetCutA (Just "A")
-    "preset-B"    -> presetCutState presetCutB (Just "B")
-    "preset-C"    -> presetCutState presetCutC (Just "C")
-    "preset-2UIP" -> presetCutState presetCut2UIP (Just "2UIP")
-    "clear"       -> CutDemoState{stroke = emptyStroke, activePreset = Nothing}
+    "preset-A"    -> st{stroke = strokeFromPoints presetCutA, activePreset = Just "A"}
+    "preset-B"    -> st{stroke = strokeFromPoints presetCutB, activePreset = Just "B"}
+    "preset-C"    -> st{stroke = strokeFromPoints presetCutC, activePreset = Just "C"}
+    "preset-2UIP" -> st{stroke = strokeFromPoints presetCut2UIP, activePreset = Just "2UIP"}
+    "clear"       -> st{stroke = emptyStroke, activePreset = Nothing}
     _             -> st
   WEHover _ -> st
 
-renderCutDemoHtml :: ThemePalette -> CutDemoState -> Html ()
-renderCutDemoHtml pal st = do
-  let strokePts = strokePoints st.stroke
-      verdict = judgeImplicationCut strokePts
-      svgOpts =
-        (interactiveSvgOptions 640 310)
-          { fit = SvgFitWidth (Just 232)
-          , cssClass = "sn-cdcl-canvas sn-cdcl-drawable"
-          , ariaLabel = Just "CDCL 含意グラフ カット実験"
-          }
+renderCutDemoHtml :: Maybe Text -> CutVerdict -> Canvas2DFrame -> Html ()
+renderCutDemoHtml activePreset verdict canvasFrame = do
   L.div_ [L.class_ "sn-cdcl-widget sn-cdcl-cut-demo"] $ do
     L.div_ [L.class_ "sn-cdcl-toolbar"] $ do
       L.span_ [L.class_ "sn-cdcl-hint"] "ドラッグで自由にカットを描画 / プリセット:"
@@ -467,13 +498,13 @@ renderCutDemoHtml pal st = do
           , makeAttributes "data-sn-action" "clear"
           ]
           "クリア"
-    canvasDiagramHtml svgOpts (buildCutDiagram pal strokePts verdict)
+    canvasFrameHtml cutCanvasOpts canvasFrame
     renderCutVerdictCard verdict
   where
     presetBtn :: Text -> Text -> Html ()
     presetBtn key lbl =
       let activeCls =
-            if st.activePreset == Just key then " sn-btn-active" else ""
+            if activePreset == Just key then " sn-btn-active" else ""
        in L.button_
             [ L.type_ "button"
             , L.class_ ("sn-w-btn" <> activeCls)
@@ -481,32 +512,33 @@ renderCutDemoHtml pal st = do
             ]
             (L.toHtml lbl)
 
-buildCutDiagram :: ThemePalette -> [Point] -> CutVerdict -> CanvasDiagram
-buildCutDiagram pal strokePts verdict =
-  let (conflictSet, frontierSet, crossingSet, backwardSet) = case verdict of
-        CutValid ca ->
-          ( Set.fromList ca.conflictNodes
-          , Set.fromList ca.frontierNodes
-          , Set.fromList ca.crossingEdges
-          , Set.empty
-          )
-        CutInvalid reasons ->
-          let bads =
-                [ e
-                | CutHasBackwardEdge es <- toList reasons
-                , e <- es
-                ]
-           in (Set.empty, Set.empty, Set.empty, Set.fromList bads)
-        _ -> (Set.empty, Set.empty, Set.empty, Set.empty)
-      strokeCol = case verdict of
-        CutValid ca
-          | ca.isFirstUIP -> parseCssColour pal.green
-          | ca.isAsserting -> parseCssColour pal.purple
-          | otherwise -> parseCssColour pal.amber
-        CutInvalid _ -> parseCssColour pal.red
-        CutIncomplete -> parseCssColour pal.amber
-        _ -> parseCssColour pal.purple
-      bgFrame =
+extractCutHighlightSets
+  :: CutVerdict -> (Set Int, Set Int, Set (Int, Int), Set (Int, Int))
+extractCutHighlightSets = \case
+  CutValid ca ->
+    ( Set.fromList ca.conflictNodes
+    , Set.fromList ca.frontierNodes
+    , Set.fromList ca.crossingEdges
+    , Set.empty
+    )
+  CutInvalid reasons ->
+    let bads =
+          [ e
+          | CutHasBackwardEdge es <- toList reasons
+          , e <- es
+          ]
+     in (Set.empty, Set.empty, Set.empty, Set.fromList bads)
+  _ -> (Set.empty, Set.empty, Set.empty, Set.empty)
+
+buildCutGraphLayers
+  :: ThemePalette
+  -> Set Int
+  -> Set Int
+  -> Set (Int, Int)
+  -> Set (Int, Int)
+  -> (Canvas2DFrame, Canvas2DFrame)
+buildCutGraphLayers pal conflictSet frontierSet crossingSet backwardSet =
+  let bgFrame =
         D.roundedRect 632 302 12
           # D.fc (parseCssColour pal.surface)
           # D.lc (parseCssColour pal.border)
@@ -532,37 +564,7 @@ buildCutDiagram pal strokePts verdict =
           , Just uNode <- [Map.lookup u multistageNodeMap]
           , Just vNode <- [Map.lookup v multistageNodeMap]
           ]
-      curveDia = case strokePts of
-        (_ : _ : _) ->
-          let openEndMarkers =
-                case (verdict, strokePts, reverse strokePts) of
-                  (CutIncomplete, p0 : _, pN : _) ->
-                    let allSegs = zip strokePts (drop 1 strokePts)
-                        otherEndSegs = zipWith const allSegs (drop 1 allSegs)
-                        trappedPts =
-                          [ ep
-                          | (ep, otherSegs) <-
-                              [(p0, drop 1 allSegs), (pN, otherEndSegs)]
-                          , escapeToRectFrame multistageObstacles ep otherSegs == Nothing
-                          ]
-                     in mconcat
-                          [ D.circle 5
-                              # D.fc (parseCssColour pal.bg)
-                              # D.lc (parseCssColour pal.amber)
-                              # D.lwL 2.5
-                              # D.moveTo (canvasPoint ep)
-                          | ep <- trappedPts
-                          ]
-                  _ -> mempty
-              strokePath =
-                D.fromVertices (map canvasPoint strokePts)
-                  # D.lc strokeCol
-                  # D.lwL 3.5
-                  # D.lineCap D.LineCapRound
-                  # D.lineJoin D.LineJoinRound
-                  # D.dashingL [8, 5] 0
-           in openEndMarkers <> strokePath
-        _ -> mempty
+      nodesDia :: CanvasDiagram
       nodesDia =
         mconcat
           [ diagCutNode
@@ -572,7 +574,57 @@ buildCutDiagram pal strokePts verdict =
               n
           | n <- multistageNodes
           ]
-   in nodesDia <> curveDia <> edgesDia <> legend <> bgFrame
+      bgAndEdgesDia :: CanvasDiagram
+      bgAndEdgesDia = edgesDia <> legend <> bgFrame
+   in ( renderCanvas2D cutCanvasOpts bgAndEdgesDia
+      , renderCanvas2D cutCanvasOpts nodesDia
+      )
+
+buildCutStrokeOverlay :: ThemePalette -> [Point] -> CutVerdict -> Canvas2DFrame
+buildCutStrokeOverlay pal strokePts verdict =
+  let strokeCol = case verdict of
+        CutValid ca
+          | ca.isFirstUIP -> parseCssColour pal.green
+          | ca.isAsserting -> parseCssColour pal.purple
+          | otherwise -> parseCssColour pal.amber
+        CutInvalid _ -> parseCssColour pal.red
+        CutIncomplete -> parseCssColour pal.amber
+        _ -> parseCssColour pal.purple
+      lineFrame =
+        strokeCanvasFrame
+          640
+          310
+          (colourToCanvasColor strokeCol)
+          3.5
+          [8, 5]
+          strokePts
+      markersFrame =
+        case (verdict, strokePts, reverse strokePts) of
+          (CutIncomplete, p0 : _, pN : _) ->
+            let allSegs = zip strokePts (drop 1 strokePts)
+                otherEndSegs = zipWith const allSegs (drop 1 allSegs)
+                trappedPts =
+                  [ ep
+                  | (ep, otherSegs) <-
+                      [(p0, drop 1 allSegs), (pN, otherEndSegs)]
+                  , escapeToRectFrame multistageObstacles ep otherSegs == Nothing
+                  ]
+             in if null trappedPts
+                  then strokeCanvasFrame 640 310 (colourToCanvasColor strokeCol) 0 [] []
+                  else
+                    let markersDia :: CanvasDiagram
+                        markersDia =
+                          mconcat
+                            [ D.circle 5
+                                # D.fc (parseCssColour pal.bg)
+                                # D.lc (parseCssColour pal.amber)
+                                # D.lwL 2.5
+                                # D.moveTo (canvasPoint ep)
+                            | ep <- trappedPts
+                            ]
+                     in renderCanvas2D cutCanvasOpts markersDia
+          _ -> strokeCanvasFrame 640 310 (colourToCanvasColor strokeCol) 0 [] []
+   in lineFrame `overlayCanvasFrame` markersFrame
 
 renderCutVerdictCard :: CutVerdict -> Html ()
 renderCutVerdictCard = \case

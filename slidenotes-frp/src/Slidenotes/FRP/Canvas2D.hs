@@ -19,6 +19,7 @@ module Slidenotes.FRP.Canvas2D
   , CanvasDiagram
   , InteractiveDiagram
   , CanvasColor (..)
+  , colourToCanvasColor
   , CanvasFillRule (..)
   , CanvasLineCap (..)
   , CanvasLineJoin (..)
@@ -27,6 +28,9 @@ module Slidenotes.FRP.Canvas2D
   , Canvas2DCmd (..)
   , Canvas2DFrame (..)
   , renderCanvas2D
+  , overlayCanvasFrame
+  , strokeCanvasFrame
+  , canvasFrameHtml
   , canvasDiagramHtml
 
     -- * @QDiagram@ Spatial Hit-Testing (Pure @diagrams-lib@ Queries)
@@ -43,11 +47,18 @@ module Slidenotes.FRP.Canvas2D
   )
 where
 
-import Data.Aeson (FromJSON (..), ToJSON (..))
+import Data.Aeson
+  ( FromJSON (..)
+  , ToJSON (..)
+  , Value (..)
+  , withArray
+  )
 import Data.Aeson qualified as Aeson
+import Data.Aeson.Types (Parser)
 import Data.ByteString.Lazy qualified as BSL
 import Data.DList (DList)
 import Data.DList qualified as DL
+import Data.Foldable (toList)
 import Data.Monoid (Last (..))
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -206,9 +217,167 @@ data Canvas2DCmd
   | C2FillText !Text !Double !Double
   deriving stock (Show, Eq, Generic)
 
-instance ToJSON Canvas2DCmd
+instance ToJSON Canvas2DCmd where
+  toJSON = \case
+    C2Save -> toJSON ["sv" :: Text]
+    C2Restore -> toJSON ["rs" :: Text]
+    C2Transform a b c d e f ->
+      toJSON
+        [ toJSON ("tr" :: Text)
+        , toJSON a
+        , toJSON b
+        , toJSON c
+        , toJSON d
+        , toJSON e
+        , toJSON f
+        ]
+    C2BeginPath -> toJSON ["bp" :: Text]
+    C2MoveTo x y -> toJSON [toJSON ("m" :: Text), toJSON x, toJSON y]
+    C2LineTo x y -> toJSON [toJSON ("l" :: Text), toJSON x, toJSON y]
+    C2BezierCurveTo c1x c1y c2x c2y x y ->
+      toJSON
+        [ toJSON ("c" :: Text)
+        , toJSON c1x
+        , toJSON c1y
+        , toJSON c2x
+        , toJSON c2y
+        , toJSON x
+        , toJSON y
+        ]
+    C2ClosePath -> toJSON ["z" :: Text]
+    C2Fill FillNonZero -> toJSON [toJSON ("f" :: Text), toJSON (0 :: Int)]
+    C2Fill FillEvenOdd -> toJSON [toJSON ("f" :: Text), toJSON (1 :: Int)]
+    C2Stroke -> toJSON ["s" :: Text]
+    C2SetFillStyle (CanvasColor r g b a) ->
+      toJSON [toJSON ("fs" :: Text), toJSON r, toJSON g, toJSON b, toJSON a]
+    C2SetStrokeStyle (CanvasColor r g b a) ->
+      toJSON [toJSON ("ss" :: Text), toJSON r, toJSON g, toJSON b, toJSON a]
+    C2SetLineWidth w -> toJSON [toJSON ("lw" :: Text), toJSON w]
+    C2SetLineCap cap ->
+      toJSON
+        [ toJSON ("lc" :: Text)
+        , toJSON
+            ( case cap of
+                CapButt -> 0 :: Int
+                CapRound -> 1
+                CapSquare -> 2
+            )
+        ]
+    C2SetLineJoin jn ->
+      toJSON
+        [ toJSON ("lj" :: Text)
+        , toJSON
+            ( case jn of
+                JoinMiter -> 0 :: Int
+                JoinRound -> 1
+                JoinBevel -> 2
+            )
+        ]
+    C2SetLineDash ds off ->
+      toJSON [toJSON ("ld" :: Text), toJSON ds, toJSON off]
+    C2SetGlobalAlpha a -> toJSON [toJSON ("al" :: Text), toJSON a]
+    C2SetFont f -> toJSON [toJSON ("fn" :: Text), toJSON f]
+    C2SetTextAlign al ->
+      toJSON
+        [ toJSON ("ta" :: Text)
+        , toJSON
+            ( case al of
+                AlignLeft -> 0 :: Int
+                AlignCenter -> 1
+                AlignRight -> 2
+            )
+        ]
+    C2SetTextBaseline bl ->
+      toJSON
+        [ toJSON ("tb" :: Text)
+        , toJSON
+            ( case bl of
+                BaseAlphabetic -> 0 :: Int
+                BaseMiddle -> 1
+                BaseTop -> 2
+                BaseBottom -> 3
+            )
+        ]
+    C2FillText txt x y ->
+      toJSON [toJSON ("ft" :: Text), toJSON txt, toJSON x, toJSON y]
 
-instance FromJSON Canvas2DCmd
+instance FromJSON Canvas2DCmd where
+  parseJSON = withArray "Canvas2DCmd" $ \arr -> case toList arr of
+    [String "sv"] -> pure C2Save
+    [String "rs"] -> pure C2Restore
+    [String "tr", a, b, c, d, e, f] ->
+      C2Transform
+        <$> parseJSON a
+        <*> parseJSON b
+        <*> parseJSON c
+        <*> parseJSON d
+        <*> parseJSON e
+        <*> parseJSON f
+    [String "bp"] -> pure C2BeginPath
+    [String "m", x, y] -> C2MoveTo <$> parseJSON x <*> parseJSON y
+    [String "l", x, y] -> C2LineTo <$> parseJSON x <*> parseJSON y
+    [String "c", c1x, c1y, c2x, c2y, x, y] ->
+      C2BezierCurveTo
+        <$> parseJSON c1x
+        <*> parseJSON c1y
+        <*> parseJSON c2x
+        <*> parseJSON c2y
+        <*> parseJSON x
+        <*> parseJSON y
+    [String "z"] -> pure C2ClosePath
+    [String "f", r] -> do
+      code :: Int <- parseJSON r
+      pure (C2Fill (if code == 1 then FillEvenOdd else FillNonZero))
+    [String "s"] -> pure C2Stroke
+    [String "fs", r, g, b, a] ->
+      C2SetFillStyle
+        <$> ( CanvasColor
+                <$> parseJSON r
+                <*> parseJSON g
+                <*> parseJSON b
+                <*> parseJSON a
+            )
+    [String "ss", r, g, b, a] ->
+      C2SetStrokeStyle
+        <$> ( CanvasColor
+                <$> parseJSON r
+                <*> parseJSON g
+                <*> parseJSON b
+                <*> parseJSON a
+            )
+    [String "lw", w] -> C2SetLineWidth <$> parseJSON w
+    [String "lc", c] -> C2SetLineCap <$> (parseCap =<< parseJSON c)
+    [String "lj", j] -> C2SetLineJoin <$> (parseJoin =<< parseJSON j)
+    [String "ld", ds, off] -> C2SetLineDash <$> parseJSON ds <*> parseJSON off
+    [String "al", a] -> C2SetGlobalAlpha <$> parseJSON a
+    [String "fn", f] -> C2SetFont <$> parseJSON f
+    [String "ta", al] -> C2SetTextAlign <$> (parseAlign =<< parseJSON al)
+    [String "tb", bl] -> C2SetTextBaseline <$> (parseBase =<< parseJSON bl)
+    [String "ft", txt, x, y] ->
+      C2FillText <$> parseJSON txt <*> parseJSON x <*> parseJSON y
+    _ -> fail "Invalid compact Canvas2DCmd array"
+    where
+      parseCap :: Int -> Parser CanvasLineCap
+      parseCap = \case
+        1 -> pure CapRound
+        2 -> pure CapSquare
+        _ -> pure CapButt
+      parseJoin :: Int -> Parser CanvasLineJoin
+      parseJoin = \case
+        1 -> pure JoinRound
+        2 -> pure JoinBevel
+        _ -> pure JoinMiter
+      parseAlign :: Int -> Parser CanvasTextAlign
+      parseAlign = \case
+        1 -> pure AlignCenter
+        2 -> pure AlignRight
+        _ -> pure AlignLeft
+      parseBase :: Int -> Parser CanvasTextBaseline
+      parseBase = \case
+        1 -> pure BaseMiddle
+        2 -> pure BaseTop
+        3 -> pure BaseBottom
+        _ -> pure BaseAlphabetic
 
 -- | Self-contained logical-coordinate Canvas 2D frame ready for @Miso.Canvas@.
 data Canvas2DFrame = Canvas2DFrame
@@ -511,28 +680,55 @@ renderCanvas2D opts dia =
           }
    in renderDia Canvas2D c2Opts dia'
 
--- | Emit a responsive HTML5 @<canvas>@ element carrying the compiled
--- 'Canvas2DFrame' commands for @Slidenotes.Runtime.Canvas@ (@Miso.Canvas@) to
--- paint in-place at native HiDPI resolution.
---
--- When @opts.interactive@ is 'True', attaches @data-sn-canvas="1"@ and
--- @data-sn-canvas-hover="1"@ so pointer clicks, drags, and hover coordinates
--- map 1:1 to logical @(0..width, 0..height)@ for 'hitTestCanvas'.
-canvasDiagramHtml
-  :: D.Monoid' m
-  => SvgOptions
-  -> D.QDiagram Canvas2D V2 Double m
-  -> Html ()
-canvasDiagramHtml opts dia =
-  let frame = renderCanvas2D opts dia
-      cmdsJson = TE.decodeUtf8 (BSL.toStrict (Aeson.encode frame))
+-- | Overlay @top@ commands on top of @base@ commands without re-running
+-- @diagrams-lib@ on static layers.
+overlayCanvasFrame :: Canvas2DFrame -> Canvas2DFrame -> Canvas2DFrame
+overlayCanvasFrame base top =
+  Canvas2DFrame
+    { width = base.width
+    , height = base.height
+    , commands = base.commands <> top.commands
+    }
+
+-- | Build a lightweight Canvas 2D polyline overlay frame directly in top-left
+-- logical coordinates (ideal for 60fps freehand dragging over a cached
+-- @diagrams-lib@ base frame).
+strokeCanvasFrame
+  :: Double
+  -> Double
+  -> CanvasColor
+  -> Double
+  -> [Double]
+  -> [Point]
+  -> Canvas2DFrame
+strokeCanvasFrame w h col lw dash pts =
+  let cmds = case pts of
+        (Point x0 y0 : rest@(_ : _)) ->
+          [ C2Save
+          , C2SetStrokeStyle col
+          , C2SetLineWidth lw
+          , C2SetLineCap CapRound
+          , C2SetLineJoin JoinRound
+          ]
+            <> ([C2SetLineDash dash 0 | not (null dash)])
+            <> [C2BeginPath, C2MoveTo x0 y0]
+            <> [C2LineTo x y | Point x y <- rest]
+            <> [C2Stroke, C2Restore]
+        _ -> []
+   in Canvas2DFrame{width = w, height = h, commands = cmds}
+
+-- | Emit a responsive HTML5 @<canvas>@ element carrying a pre-compiled
+-- 'Canvas2DFrame' (preserving exact aspect ratio across all 'SvgFit' modes).
+canvasFrameHtml :: SvgOptions -> Canvas2DFrame -> Html ()
+canvasFrameHtml opts frame =
+  let cmdsJson = TE.decodeUtf8 (BSL.toStrict (Aeson.encode frame))
       styleVal =
         T.intercalate
           ";"
           ( [ "display:block"
             , "aspect-ratio:" <> fmtD opts.width <> "/" <> fmtD opts.height
             ]
-              <> fitCanvasStyle opts.fit
+              <> fitCanvasStyle opts.width opts.height opts.fit
               <> ( ["touch-action:none", "user-select:none"]
                      <> ["cursor:pointer" | opts.interactive]
                  )
@@ -560,23 +756,45 @@ canvasDiagramHtml opts dia =
         Nothing -> []
    in L.canvas_ (baseAttrs <> interAttrs <> ariaAttrs) mempty
 
-fitCanvasStyle :: SvgFit -> [Text]
-fitCanvasStyle = \case
-  SvgFitWidth Nothing -> ["width:100%", "max-width:100%", "height:auto"]
+-- | Compile a 'D.QDiagram' targeting 'Canvas2D' and emit a responsive HTML5
+-- @<canvas>@ element via 'canvasFrameHtml'.
+canvasDiagramHtml
+  :: D.Monoid' m
+  => SvgOptions
+  -> D.QDiagram Canvas2D V2 Double m
+  -> Html ()
+canvasDiagramHtml opts = canvasFrameHtml opts . renderCanvas2D opts
+
+fitCanvasStyle :: Double -> Double -> SvgFit -> [Text]
+fitCanvasStyle w h = \case
+  SvgFitWidth Nothing ->
+    ["width:100%", "max-width:100%", "height:auto", "margin-inline:auto"]
   SvgFitWidth (Just maxH) ->
-    [ "width:100%"
+    let maxW = maxH * (w / max 1 h)
+     in [ "width:100%"
+        , "max-width:min(100%," <> fmtD maxW <> "px)"
+        , "height:auto"
+        , "max-height:" <> fmtD maxH <> "px"
+        , "margin-inline:auto"
+        ]
+  SvgFitBox mMaxW mMaxH ->
+    let effMaxW = case (mMaxW, mMaxH) of
+          (Just mw, Just mh) -> Just (min mw (mh * (w / max 1 h)))
+          (Just mw, Nothing) -> Just mw
+          (Nothing, Just mh) -> Just (mh * (w / max 1 h))
+          (Nothing, Nothing) -> Nothing
+     in ["width:100%", "height:auto", "margin-inline:auto"]
+          <> maybe
+            ["max-width:100%"]
+            (\mw -> ["max-width:min(100%," <> fmtD mw <> "px)"])
+            effMaxW
+          <> maybe [] (\mh -> ["max-height:" <> fmtD mh <> "px"]) mMaxH
+  SvgFitNatural ->
+    [ "width:" <> fmtD w <> "px"
     , "max-width:100%"
     , "height:auto"
-    , "max-height:" <> fmtD maxH <> "px"
+    , "margin-inline:auto"
     ]
-  SvgFitBox mMaxW mMaxH ->
-    ["width:100%", "height:auto"]
-      <> maybe
-        ["max-width:100%"]
-        (\mw -> ["max-width:min(100%," <> fmtD mw <> "px)"])
-        mMaxW
-      <> maybe [] (\mh -> ["max-height:" <> fmtD mh <> "px"]) mMaxH
-  SvgFitNatural -> ["max-width:100%", "height:auto"]
 
 --------------------------------------------------------------------------------
 -- First-Class QDiagram Hit-Testing Helpers
@@ -613,6 +831,10 @@ hitTestCanvas dia = getLast . sampleCanvas dia
 --------------------------------------------------------------------------------
 -- Internal Helpers
 --------------------------------------------------------------------------------
+
+-- | Convert a @colour@ 'D.Colour' into a 0..255 sRGBA 'CanvasColor'.
+colourToCanvasColor :: D.Colour Double -> CanvasColor
+colourToCanvasColor = toCanvasColor . D.SomeColor
 
 toCanvasColor :: D.SomeColor -> CanvasColor
 toCanvasColor sc =

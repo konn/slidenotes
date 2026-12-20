@@ -113,6 +113,7 @@ test_canvas2d =
         assertBool "sets data-sn-canvas=\"1\"" ("data-sn-canvas=\"1\"" `T.isInfixOf` interactiveHtml)
         assertBool "sets data-sn-canvas-hover=\"1\"" ("data-sn-canvas-hover=\"1\"" `T.isInfixOf` interactiveHtml)
         assertBool "sets data-sn-w" ("data-sn-w=\"480.00\"" `T.isInfixOf` interactiveHtml)
+        assertBool "caps max-width to preserve canvas aspect ratio" ("max-width:min(100%,480.00px)" `T.isInfixOf` interactiveHtml)
         assertBool "sets data-sn-h" ("data-sn-h=\"260.00\"" `T.isInfixOf` interactiveHtml)
         assertBool "sets data-sn-cmds" ("data-sn-cmds=\"" `T.isInfixOf` interactiveHtml)
         assertBool
