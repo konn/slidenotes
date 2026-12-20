@@ -430,10 +430,15 @@
 }
 
 .sn-ts-group-head {
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: var(--sn-muted);
   margin-bottom: 4px;
+}
+
+.sn-ts-owner .katex {
+  font-size: 1.05em;
+  font-weight: 400;
 }
 
 .sn-ts-clauses {
@@ -441,8 +446,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  font-family: ui-serif, Georgia, Cambria, serif;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
 .sn-ts-clause {
@@ -456,7 +460,7 @@
 .sn-ts-clause.sn-ts-clause-hi {
   background: rgba(37, 99, 235, 0.18);
   border-color: var(--sn-accent);
-  font-weight: 700;
+  color: var(--sn-accent);
 }
 
 .sn-ts-clause.sn-ts-clause-dim {

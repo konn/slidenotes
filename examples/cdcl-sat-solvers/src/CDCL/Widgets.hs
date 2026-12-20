@@ -916,22 +916,90 @@ tseitinCnfDemoMSF _wp =
       )
 
 data TseitinNodeSpec = TseitinNodeSpec
-  { nid       :: !Text
-  , title     :: !Text
-  , symbol    :: !Text
-  , pos       :: !Point
-  , colorKey  :: !Text
-  , equivDesc :: !Text
+  { nid           :: !Text
+  , title         :: !Text
+  , titleTex      :: !Text
+  , symbol        :: !Text
+  , pos           :: !Point
+  , colorKey      :: !Text
+  , equivDescHtml :: !(Html ())
   }
+
+katexInline :: Text -> Html ()
+katexInline tex =
+  L.span_ [L.class_ "sn-math sn-math-inline"] (L.toHtml tex)
 
 tseitinNodes :: [TseitinNodeSpec]
 tseitinNodes =
-  [ TseitinNodeSpec "n0" "n₀" "∨" (Point 148 50) "green" "ルート真 + n₀ ↔ (n₁ ∨ R)"
-  , TseitinNodeSpec "n1" "n₁" "¬" (Point 88 128) "blue" "n₁ ↔ ¬n₂"
-  , TseitinNodeSpec "R" "R" "R" (Point 212 128) "purple" "命題変数 R（n₀ ↔ n₁ ∨ R に出現）"
-  , TseitinNodeSpec "n2" "n₂" "∧" (Point 88 206) "amber" "n₂ ↔ (P ∧ Q)"
-  , TseitinNodeSpec "P" "P" "P" (Point 46 278) "purple" "命題変数 P（n₂ ↔ P ∧ Q に出現）"
-  , TseitinNodeSpec "Q" "Q" "Q" (Point 130 278) "purple" "命題変数 Q（n₂ ↔ P ∧ Q に出現）"
+  [ TseitinNodeSpec
+      "n0"
+      "n₀"
+      "n_0\\;(\\lor)"
+      "∨"
+      (Point 148 50)
+      "green"
+      ( do
+          "ルート真 + "
+          katexInline "n_0 \\leftrightarrow (n_1 \\lor R)"
+      )
+  , TseitinNodeSpec
+      "n1"
+      "n₁"
+      "n_1\\;(\\neg)"
+      "¬"
+      (Point 88 128)
+      "blue"
+      (katexInline "n_1 \\leftrightarrow \\neg n_2")
+  , TseitinNodeSpec
+      "R"
+      "R"
+      "R"
+      "R"
+      (Point 212 128)
+      "purple"
+      ( do
+          "命題変数 "
+          katexInline "R"
+          "（"
+          katexInline "n_0 \\leftrightarrow n_1 \\lor R"
+          " に出現）"
+      )
+  , TseitinNodeSpec
+      "n2"
+      "n₂"
+      "n_2\\;(\\land)"
+      "∧"
+      (Point 88 206)
+      "amber"
+      (katexInline "n_2 \\leftrightarrow (P \\land Q)")
+  , TseitinNodeSpec
+      "P"
+      "P"
+      "P"
+      "P"
+      (Point 46 278)
+      "purple"
+      ( do
+          "命題変数 "
+          katexInline "P"
+          "（"
+          katexInline "n_2 \\leftrightarrow P \\land Q"
+          " に出現）"
+      )
+  , TseitinNodeSpec
+      "Q"
+      "Q"
+      "Q"
+      "Q"
+      (Point 130 278)
+      "purple"
+      ( do
+          "命題変数 "
+          katexInline "Q"
+          "（"
+          katexInline "n_2 \\leftrightarrow P \\land Q"
+          " に出現）"
+      )
   ]
 
 tseitinEdges :: [(Text, Text)]
@@ -944,33 +1012,36 @@ tseitinEdges =
   ]
 
 data TseitinClauseGroup = TseitinClauseGroup
-  { owner     :: !Text
-  , equivText :: !Text
-  , clauses   :: ![(Text, [Text])]
+  { owner      :: !Text
+  , equivHead  :: !(Html ())
+  , clausesTex :: ![(Text, [Text])]
   }
 
 tseitinClauseGroups :: [TseitinClauseGroup]
 tseitinClauseGroups =
   [ TseitinClauseGroup
       "n0"
-      "ルート & n₀ ↔ (n₁ ∨ R)"
-      [ ("n₀", ["n0"])
-      , ("(¬n₀ ∨ n₁ ∨ R)", ["n0", "n1", "R"])
-      , ("(¬n₁ ∨ n₀)", ["n0", "n1"])
-      , ("(¬R ∨ n₀)", ["n0", "R"])
+      ( do
+          "ルート & "
+          katexInline "n_0 \\leftrightarrow (n_1 \\lor R)"
+      )
+      [ ("n_0", ["n0"])
+      , ("(\\neg n_0 \\lor n_1 \\lor R)", ["n0", "n1", "R"])
+      , ("(\\neg n_1 \\lor n_0)", ["n0", "n1"])
+      , ("(\\neg R \\lor n_0)", ["n0", "R"])
       ]
   , TseitinClauseGroup
       "n1"
-      "n₁ ↔ ¬n₂"
-      [ ("(¬n₁ ∨ ¬n₂)", ["n1", "n2"])
-      , ("(n₁ ∨ n₂)", ["n1", "n2"])
+      (katexInline "n_1 \\leftrightarrow \\neg n_2")
+      [ ("(\\neg n_1 \\lor \\neg n_2)", ["n1", "n2"])
+      , ("(n_1 \\lor n_2)", ["n1", "n2"])
       ]
   , TseitinClauseGroup
       "n2"
-      "n₂ ↔ (P ∧ Q)"
-      [ ("(¬n₂ ∨ P)", ["n2", "P"])
-      , ("(¬n₂ ∨ Q)", ["n2", "Q"])
-      , ("(¬P ∨ ¬Q ∨ n₂)", ["n2", "P", "Q"])
+      (katexInline "n_2 \\leftrightarrow (P \\land Q)")
+      [ ("(\\neg n_2 \\lor P)", ["n2", "P"])
+      , ("(\\neg n_2 \\lor Q)", ["n2", "Q"])
+      , ("(\\neg P \\lor \\neg Q \\lor n_2)", ["n2", "P", "Q"])
       ]
   ]
 
@@ -1066,7 +1137,7 @@ renderTseitinDemoHtml pal active pinned = do
       groupHtml g =
         let groupActive = active == Just g.owner
             clauseChip :: (Text, [Text]) -> Html ()
-            clauseChip (txt, refs) =
+            clauseChip (tex, refs) =
               let litHit = case active of
                     Just a  -> a == g.owner || a `elem` refs
                     Nothing -> False
@@ -1082,7 +1153,7 @@ renderTseitinDemoHtml pal active pinned = do
                     , makeAttributes "data-sn-hover" g.owner
                     , makeAttributes "data-sn-action" ("pin:" <> g.owner)
                     ]
-                    (L.toHtml txt)
+                    (katexInline tex)
          in L.div_
               [ L.class_ ("sn-ts-group" <> if groupActive then " sn-ts-group-hi" else "")
               , makeAttributes "data-sn-hover" g.owner
@@ -1090,12 +1161,12 @@ renderTseitinDemoHtml pal active pinned = do
               ]
               $ do
                 L.div_ [L.class_ "sn-ts-group-head"] $
-                  L.span_ [L.class_ "sn-ts-owner"] (L.toHtml g.equivText)
+                  L.span_ [L.class_ "sn-ts-owner"] g.equivHead
                 L.div_ [L.class_ "sn-ts-clauses"] $
                   sequence_
                     ( intersperse
-                        (L.span_ [L.class_ "sn-ts-and"] " ∧ ")
-                        (map clauseChip g.clauses)
+                        (L.span_ [L.class_ "sn-ts-and"] (katexInline "\\land"))
+                        (map clauseChip g.clausesTex)
                     )
   L.div_ [L.class_ "sn-cdcl-widget sn-ts-demo"] $ do
     L.div_ [L.class_ "sn-ts-grid"] $ do
@@ -1108,9 +1179,9 @@ renderTseitinDemoHtml pal active pinned = do
       case active >>= (`Map.lookup` nodeMap) of
         Just n -> do
           "選択中 "
-          L.strong_ (L.toHtml (n.title <> " (" <> n.symbol <> ")"))
+          L.strong_ (katexInline n.titleTex)
           ": "
-          L.toHtml n.equivDesc
+          n.equivDescHtml
           maybe (pure ()) (const (L.toHtml ("（クリックで固定解除）" :: Text))) pinned
         Nothing ->
           "各ノードまたは CNF の節にカーソルを合わせると、Tseitin 変換の対応関係がハイライトされます。"

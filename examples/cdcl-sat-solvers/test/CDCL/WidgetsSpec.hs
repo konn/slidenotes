@@ -204,9 +204,11 @@ test_cdcl =
         case outs of
           [o0, o1, o2] -> do
             assertBool "initial has no highlight group" (not ("sn-ts-group-hi" `T.isInfixOf` o0))
+            assertBool "renders CNF clauses as KaTeX inline math" ("sn-math sn-math-inline" `T.isInfixOf` o0)
+            assertBool "renders TeX clause formula" ("(\\neg n_0 \\lor n_1 \\lor R)" `T.isInfixOf` o0)
             assertBool "hover n2 highlights n2 group" ("sn-ts-group-hi" `T.isInfixOf` o1)
-            assertBool "hover n2 explains n2 equiv" ("n₂ ↔ (P ∧ Q)" `T.isInfixOf` o1)
-            assertBool "pin n1 highlights n1 equiv" ("n₁ ↔ ¬n₂" `T.isInfixOf` o2)
+            assertBool "hover n2 explains n2 equiv" ("n_2 \\leftrightarrow (P \\land Q)" `T.isInfixOf` o1)
+            assertBool "pin n1 highlights n1 equiv" ("n_1 \\leftrightarrow \\neg n_2" `T.isInfixOf` o2)
           _ -> fail "Unexpected frame count"
     , testCase "CDCLCutDemo and TseitinCnfDemo render Canvas2D and hit-test Tseitin AST via QDiagram" $ do
         let cutOuts = runWidgetFrames (cdclCutDemoMSF emptyWidgetProps) [defaultWidgetFrame]
@@ -228,9 +230,9 @@ test_cdcl =
           [t0, t1, t2, t3] -> do
             assertBool "TseitinCnfDemo emits data-sn-canvas-2d" ("data-sn-canvas-2d=\"1\"" `T.isInfixOf` t0)
             assertBool "TseitinCnfDemo emits data-sn-canvas-hover" ("data-sn-canvas-hover=\"1\"" `T.isInfixOf` t0)
-            assertBool "pointer hover (148, 50) hits n0" ("ルート真 + n₀ ↔ (n₁ ∨ R)" `T.isInfixOf` t1)
+            assertBool "pointer hover (148, 50) hits n0" ("ルート真 + " `T.isInfixOf` t1 && "n_0 \\leftrightarrow (n_1 \\lor R)" `T.isInfixOf` t1)
             assertBool "pointer hover (148, 50) highlights n0 group" ("sn-ts-group-hi" `T.isInfixOf` t1)
-            assertBool "pointer down (88, 128) pins n1" ("n₁ ↔ ¬n₂" `T.isInfixOf` t2)
+            assertBool "pointer down (88, 128) pins n1" ("n_1 \\leftrightarrow \\neg n_2" `T.isInfixOf` t2)
             assertBool "pointer down (88, 128) shows unpin hint" ("クリックで固定解除" `T.isInfixOf` t2)
             assertBool "second pointer down (88, 128) unpins n1" (not ("sn-ts-group-hi" `T.isInfixOf` t3))
           _ -> fail "Unexpected TseitinCnfDemo frame count"
