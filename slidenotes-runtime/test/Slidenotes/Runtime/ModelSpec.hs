@@ -148,8 +148,8 @@ test_runtime_model =
         -- Default 4-way swipes
         resolveSwipeAction defaultShortcutConfig (-80) 10 @?= Just ActNextStep
         resolveSwipeAction defaultShortcutConfig 80 10 @?= Just ActPrevStep
-        resolveSwipeAction defaultShortcutConfig (-6) 75 @?= Just ActSlideStart
-        resolveSwipeAction defaultShortcutConfig 8 (-75) @?= Just ActSlideEnd
+        resolveSwipeAction defaultShortcutConfig 8 (-75) @?= Just ActSlideStart
+        resolveSwipeAction defaultShortcutConfig (-6) 75 @?= Just ActSlideEnd
         resolveSwipeAction defaultShortcutConfig 20 (-30) @?= Nothing
         -- Default taps & clicks (center -> next, left -> prev)
         (decodeGestureEvent "tap" "0.5" >>= resolveGesture defaultShortcutConfig)

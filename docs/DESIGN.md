@@ -468,8 +468,8 @@ repeat_interval_ms = 60
 # and 4-way swipes (SwipeRight/SwipeLeft/SwipeUp/SwipeDown).
 next_step       = ["ArrowRight", "Space", "TapCenter", "ClickCenter", "SwipeLeft"]
 prev_step       = ["ArrowLeft", "TapLeft", "ClickLeft", "SwipeRight"]
-slide_start     = ["ArrowUp", "PageUp", "SwipeDown"]
-slide_end       = ["ArrowDown", "PageDown", "SwipeUp"]
+slide_start     = ["ArrowUp", "PageUp", "SwipeUp"]
+slide_end       = ["ArrowDown", "PageDown", "SwipeDown"]
 first_slide     = ["Home"]
 last_slide      = ["End"]
 toggle_laser    = ["l"]

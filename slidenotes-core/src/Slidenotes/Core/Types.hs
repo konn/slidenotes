@@ -618,10 +618,10 @@ defaultShortcutConfig =
             , ["ArrowLeft", "TapLeft", "ClickLeft", "SwipeRight"]
             )
           , ( ActSlideStart
-            , ["ArrowUp", "PageUp", "SwipeDown"]
+            , ["ArrowUp", "PageUp", "SwipeUp"]
             )
           , ( ActSlideEnd
-            , ["ArrowDown", "PageDown", "SwipeUp"]
+            , ["ArrowDown", "PageDown", "SwipeDown"]
             )
           , (ActFirstSlide, ["Home"])
           , (ActLastSlide, ["End"])
