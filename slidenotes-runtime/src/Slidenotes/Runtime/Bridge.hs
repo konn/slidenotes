@@ -159,7 +159,7 @@ syncSlideDom
     void
       $ bridge # "swapSlide"
       $ (sIdx, cIdx, dirName, trName, macrosJson)
-    anchors0 <- refreshSvgOverlay logicalW logicalH cIdx dir
+    anchors0 <- measureOverlayAnchors logicalW logicalH
     mountSlideWidgets pool registry themeName macros anchors0 cIdx dir
     void $ refreshSvgOverlay logicalW logicalH cIdx dir
 
@@ -180,6 +180,19 @@ updateSlideStepDom pool themeName macros logicalW logicalH (ClickIndex cIdx) dir
   void $ bridge # "applyClickStep" $ (cIdx, dirName)
   anchors <- refreshSvgOverlay logicalW logicalH cIdx dir
   animateSlideWidgets pool themeName macros anchors cIdx dir
+
+-- | Measure all slide anchors without mounting an intermediate SVG overlay.
+measureOverlayAnchors :: Double -> Double -> IO (Map Text Rect)
+measureOverlayAnchors logicalW logicalH = do
+  bridge <- jsg "__snBridge"
+  jsonVal <- bridge # "measureOverlayJson" $ (logicalW, logicalH)
+  mJson <- fmap (fromMisoString @Text) <$> fromJSVal jsonVal
+  case mJson of
+    Nothing -> pure Map.empty
+    Just rawJson ->
+      case Aeson.eitherDecode (BSL.fromStrict (TE.encodeUtf8 rawJson)) of
+        Left _ -> pure Map.empty
+        Right (measured :: MeasuredOverlay) -> pure measured.anchors
 
 -- | Measure all slide anchors, render SVG overlay in pure Haskell, return anchors.
 refreshSvgOverlay

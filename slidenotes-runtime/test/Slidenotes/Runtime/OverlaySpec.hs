@@ -47,9 +47,30 @@ test_overlay =
                 svgClick2 = buildOverlaySvg 1024 576 2 StepForward measured
                 svgBack = buildOverlaySvg 1024 576 2 StepBackward measured
             assertBool "emits svg viewBox" ("viewBox=\"0 0 1024.00 576.00\"" `T.isInfixOf` svgClick1)
-            assertBool "ring visible at click 1" ("sn-overlay-ring sn-visible sn-anim-draw" `T.isInfixOf` svgClick1)
+            assertBool "ring visible and animates at click 1" ("sn-overlay-ring sn-visible sn-anim-draw" `T.isInfixOf` svgClick1)
             assertBool "connector hidden at click 1" ("sn-overlay-connector sn-hidden sn-anim-draw" `T.isInfixOf` svgClick1)
-            assertBool "connector visible at click 2" ("sn-overlay-connector sn-visible sn-anim-draw" `T.isInfixOf` svgClick2)
+            assertBool "already-visible ring snaps at click 2 without replaying draw" ("sn-overlay-ring sn-visible sn-snap sn-anim-draw" `T.isInfixOf` svgClick2)
+            assertBool "connector newly visible and animates at click 2" ("sn-overlay-connector sn-visible sn-anim-draw" `T.isInfixOf` svgClick2)
             assertBool "arrow marker attached" ("marker-end=\"url(#sn-arrow-end)\"" `T.isInfixOf` svgClick2)
             assertBool "backward navigation snaps without animation" ("sn-overlay-connector sn-visible sn-snap" `T.isInfixOf` svgBack)
+    , testCase "always-visible overlay animates on slide entry and snaps on later clicks" $ do
+        let rawJson =
+              BSL8.unlines
+                [ "{"
+                , "  \"anchors\": {"
+                , "    \"a\": {\"x\": 40, \"y\": 40, \"w\": 60, \"h\": 20},"
+                , "    \"b\": {\"x\": 240, \"y\": 40, \"w\": 60, \"h\": 20}"
+                , "  },"
+                , "  \"connectors\": ["
+                , "    {\"from\": \"#a.east\", \"to\": \"#b.west\", \"anim\": \"draw\"}"
+                , "  ]"
+                , "}"
+                ]
+        case Aeson.eitherDecode rawJson of
+          Left err -> assertFailure ("Decode failed: " <> err)
+          Right measured -> do
+            let svgClick0 = buildOverlaySvg 1024 576 0 StepForward measured
+                svgClick1 = buildOverlaySvg 1024 576 1 StepForward measured
+            assertBool "animates on slide entry (click 0)" ("sn-overlay-connector sn-visible sn-anim-draw" `T.isInfixOf` svgClick0)
+            assertBool "snaps on subsequent click 1 without replaying" ("sn-overlay-connector sn-visible sn-snap sn-anim-draw" `T.isInfixOf` svgClick1)
     ]

@@ -191,7 +191,7 @@ updateModel pool registryRef = \case
               lw
               lh
               next.click
-              next.direction
+              StepJump
           )
       _ -> pure ()
   MsgToggleOverview -> do

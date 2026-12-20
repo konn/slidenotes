@@ -425,6 +425,8 @@ function applyClicksToRoot(root, clickIdx, dir) {
   for (const el of root.querySelectorAll(".sn-click, [data-click]")) {
     const spec = el.getAttribute("data-click");
     const visible = parseClickVisible(spec, clickIdx);
+    const wasVisible = el.classList.contains("sn-visible");
+    const newlyRevealed = visible && !wasVisible;
     const anim = el.getAttribute("data-anim");
     if (anim) el.classList.add(`sn-anim-${anim}`);
     const delay = el.getAttribute("data-delay");
@@ -435,7 +437,11 @@ function applyClicksToRoot(root, clickIdx, dir) {
     if (ease) el.style.setProperty("--sn-ease", ease);
     el.classList.toggle("sn-visible", visible);
     el.classList.toggle("sn-hidden", !visible);
-    el.classList.toggle("sn-snap", snap);
+    if (visible) {
+      el.classList.toggle("sn-snap", snap || !newlyRevealed);
+    } else {
+      el.classList.remove("sn-snap");
+    }
   }
 
   for (const el of root.querySelectorAll("[data-class-at]")) {

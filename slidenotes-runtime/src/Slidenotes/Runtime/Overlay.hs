@@ -212,7 +212,8 @@ renderConnector currentClick dir anchors (idx, mc) = do
           }
       cp = computeConnectorPath spec r1 r2
       vis = isClickVisible currentClick mc.clickRaw
-      cls = overlayClasses vis dir mc.anim "sn-overlay-connector"
+      wasVis = wasVisibleAtPrev currentClick mc.clickRaw
+      cls = overlayClasses vis wasVis dir mc.anim "sn-overlay-connector"
       dashAttrs = case spec.style of
         StyleDashed -> [makeAttributes "stroke-dasharray" "7 5"]
         StyleDotted ->
@@ -279,7 +280,8 @@ renderRing currentClick dir anchors (idx, mr) = do
   rect <- Map.lookup ref.target anchors
   let rg = computeRingGeometry (parseRingShape mr.shape) mr.pad rect
       vis = isClickVisible currentClick mr.clickRaw
-      cls = overlayClasses vis dir mr.anim "sn-overlay-ring"
+      wasVis = wasVisibleAtPrev currentClick mr.clickRaw
+      cls = overlayClasses vis wasVis dir mr.anim "sn-overlay-ring"
       colorVal = resolveSemanticColor mr.color
   pure $
     svgTag
@@ -310,11 +312,18 @@ isClickVisible current (Just raw) =
     Right spec -> clickVisibleAt current spec
     Left _ -> True
 
-overlayClasses :: Bool -> StepDirection -> Maybe Text -> Text -> Text
-overlayClasses vis dir mAnim baseCls =
+wasVisibleAtPrev :: Int -> Maybe Text -> Bool
+wasVisibleAtPrev currentClick mClickRaw
+  | currentClick <= 0 = False
+  | otherwise = isClickVisible (currentClick - 1) mClickRaw
+
+overlayClasses :: Bool -> Bool -> StepDirection -> Maybe Text -> Text -> Text
+overlayClasses vis wasVis dir mAnim baseCls =
   let stateCls = if vis then "sn-visible" else "sn-hidden"
       snapCls = case dir of
-        StepForward -> ""
+        StepForward
+          | vis && wasVis -> "sn-snap"
+          | otherwise -> ""
         StepBackward -> "sn-snap"
         StepJump -> "sn-snap"
       animCls = maybe "" (\a -> "sn-anim-" <> a) mAnim
