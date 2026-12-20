@@ -178,7 +178,8 @@
   background: transparent;
 }
 
-.sn-cdcl-svg {
+.sn-cdcl-svg,
+.sn-cdcl-canvas {
   width: auto;
   max-width: 100%;
   max-height: 232px;
@@ -188,7 +189,7 @@
 }
 
 .sn-cdcl-drawable {
-  cursor: crosshair;
+  cursor: crosshair !important;
   touch-action: none;
 }
 
@@ -391,7 +392,8 @@
   align-items: start;
 }
 
-.sn-ts-svg {
+.sn-ts-svg,
+.sn-ts-canvas {
   width: auto;
   max-width: 100%;
   max-height: 280px;

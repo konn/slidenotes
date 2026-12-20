@@ -16,6 +16,7 @@ module Slidenotes.FRP.Interaction
   , emptyHoverPin
   , activeHoverPin
   , applyHoverPinEvent
+  , applyHoverPinWithHitTest
   , hoverPinWidget
 
     -- * Click-Synced + Button-Controlled Steps
@@ -137,6 +138,21 @@ applyHoverPinEvent ev st = case ev of
       Nothing ->
         if act == "clear" then emptyHoverPin else st
   _ -> st
+
+-- | Update a 'HoverPinState' with a single 'WidgetEvent', resolving canvas
+-- pointer hover ('WEPointerHover') and clicks ('WEPointerDown') through a pure
+-- hit-test function (e.g. 'Slidenotes.FRP.Canvas2D.hitTestCanvas').
+applyHoverPinWithHitTest
+  :: (Point -> Maybe Text) -> WidgetEvent -> HoverPinState -> HoverPinState
+applyHoverPinWithHitTest hitTest ev st = case ev of
+  WEPointerHover mPt -> st{hovered = mPt >>= hitTest}
+  WEPointerDown pt -> case hitTest pt of
+    Just nid ->
+      if st.pinned == Just nid
+        then st{pinned = Nothing}
+        else st{pinned = Just nid}
+    Nothing -> st
+  _ -> applyHoverPinEvent ev st
 
 -- | Lift a renderer @(palette -> activeId -> pinnedId -> a)@ into a stateful
 -- hover-and-pin 'WidgetMSF'.

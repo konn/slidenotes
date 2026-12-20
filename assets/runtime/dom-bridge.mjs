@@ -573,11 +573,13 @@ function captureCanvasMapper(canvasEl) {
   if (rect.width <= 0 || rect.height <= 0) {
     return () => ({ x: 0, y: 0 });
   }
+  const dataW = parseFloat(canvasEl.getAttribute("data-sn-w"));
+  const dataH = parseFloat(canvasEl.getAttribute("data-sn-h"));
   const vb = canvasEl.viewBox && canvasEl.viewBox.baseVal;
-  const vbW = vb && vb.width > 0 ? vb.width : rect.width;
-  const vbH = vb && vb.height > 0 ? vb.height : rect.height;
-  const vbX = vb ? vb.x : 0;
-  const vbY = vb ? vb.y : 0;
+  const vbW = dataW > 0 ? dataW : vb && vb.width > 0 ? vb.width : rect.width;
+  const vbH = dataH > 0 ? dataH : vb && vb.height > 0 ? vb.height : rect.height;
+  const vbX = dataW > 0 ? 0 : vb ? vb.x : 0;
+  const vbY = dataH > 0 ? 0 : vb ? vb.y : 0;
   return (clientX, clientY) => ({
     x: vbX + ((clientX - rect.left) / rect.width) * vbW,
     y: vbY + ((clientY - rect.top) / rect.height) * vbH,
@@ -658,6 +660,50 @@ function ensureWidgetEventDelegation() {
     ev.stopPropagation();
     emitWidgetEvent(idx, { type: "action", name });
   });
+
+  let activeCanvasHover = null;
+  let hoverRafId = null;
+  let pendingCanvasHover = null;
+
+  document.addEventListener(
+    "pointermove",
+    (ev) => {
+      if (activeWidgetDrag) return;
+      const canvas =
+        ev.target && ev.target.closest ? ev.target.closest("[data-sn-canvas-hover]") : null;
+      if (!canvas) {
+        if (activeCanvasHover) {
+          const prevIdx = activeCanvasHover.idx;
+          activeCanvasHover = null;
+          pendingCanvasHover = null;
+          if (hoverRafId !== null) {
+            cancelAnimationFrame(hoverRafId);
+            hoverRafId = null;
+          }
+          emitWidgetEvent(prevIdx, [{ type: "pointerhover" }]);
+        }
+        return;
+      }
+      const idx = findWidgetIndex(canvas);
+      if (idx < 0) return;
+      if (!activeCanvasHover || activeCanvasHover.el !== canvas) {
+        activeCanvasHover = { idx, el: canvas, mapPoint: captureCanvasMapper(canvas) };
+      }
+      const pt = activeCanvasHover.mapPoint(ev.clientX, ev.clientY);
+      pendingCanvasHover = { idx, x: pt.x, y: pt.y };
+      if (hoverRafId === null) {
+        hoverRafId = requestAnimationFrame(() => {
+          hoverRafId = null;
+          if (pendingCanvasHover) {
+            const evObj = pendingCanvasHover;
+            pendingCanvasHover = null;
+            emitWidgetEvent(evObj.idx, [{ type: "pointerhover", x: evObj.x, y: evObj.y }]);
+          }
+        });
+      }
+    },
+    { passive: true }
+  );
 
   document.addEventListener("pointerover", (ev) => {
     const host = document.getElementById("sn-slide-host");
@@ -843,7 +889,27 @@ export function installSnBridge() {
         target.className = "sn-widget-render";
         el.insertBefore(target, el.firstChild);
       }
-      target.innerHTML = html || "";
+      const oldCanvases = Array.from(target.querySelectorAll("canvas[data-sn-canvas-2d]"));
+      if (oldCanvases.length > 0 && html && html.includes("data-sn-canvas-2d")) {
+        const tpl = document.createElement("template");
+        tpl.innerHTML = html;
+        const newCanvases = Array.from(tpl.content.querySelectorAll("canvas[data-sn-canvas-2d]"));
+        if (newCanvases.length === oldCanvases.length) {
+          for (let i = 0; i < newCanvases.length; i++) {
+            const live = oldCanvases[i];
+            const fresh = newCanvases[i];
+            for (const attr of Array.from(fresh.attributes)) {
+              live.setAttribute(attr.name, attr.value);
+            }
+            fresh.replaceWith(live);
+          }
+          target.replaceChildren(tpl.content);
+        } else {
+          target.innerHTML = html || "";
+        }
+      } else {
+        target.innerHTML = html || "";
+      }
       if (target.querySelector(".sn-math")) {
         let macros = {};
         try {
@@ -853,6 +919,32 @@ export function installSnBridge() {
         }
         renderMathIn(target, macros);
       }
+    },
+
+    prepareWidgetCanvases(idx) {
+      const host = document.getElementById("sn-slide-host");
+      if (!host) return [];
+      const widgets = host.querySelectorAll(".sn-widget[data-widget]");
+      const el = widgets[idx];
+      if (!el) return [];
+      const canvases = el.querySelectorAll("canvas[data-sn-canvas-2d]");
+      if (canvases.length === 0) return [];
+      const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+      const out = [];
+      canvases.forEach((canvas) => {
+        const w = parseFloat(canvas.getAttribute("data-sn-w")) || 640;
+        const h = parseFloat(canvas.getAttribute("data-sn-h")) || 310;
+        const backingW = Math.max(1, Math.round(w * dpr));
+        const backingH = Math.max(1, Math.round(h * dpr));
+        if (canvas.width !== backingW) canvas.width = backingW;
+        if (canvas.height !== backingH) canvas.height = backingH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        out.push({ ctx, cmds: canvas.getAttribute("data-sn-cmds") || "" });
+      });
+      return out;
     },
 
     stopWidgetAnimation() {

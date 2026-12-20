@@ -98,6 +98,7 @@ import Diagrams.Backend.SVG qualified as DSVG
 import Diagrams.Prelude (Diagram, (#))
 import Diagrams.Prelude qualified as D
 import Diagrams.TwoD.Path qualified as DPath
+import Diagrams.TwoD.Text qualified as DText
 import GHC.Generics (Generic)
 import Graphics.Svg ((<<-))
 import Graphics.Svg qualified as Svg
@@ -207,13 +208,22 @@ canvasPoint = D.reflectY
 canvasVec :: Double -> Double -> D.V2 Double
 canvasVec dx dy = D.r2 (dx, -dy)
 
--- | Position a 'SlideDiagram' at top-left SVG canvas coordinates @(x, y)@.
-canvasMoveTo :: Double -> Double -> SlideDiagram -> SlideDiagram
+-- | Position any @diagrams@ 2D diagram, path, or trail at top-left canvas
+-- coordinates @(x, y)@.
+canvasMoveTo
+  :: (D.V a ~ D.V2, D.N a ~ Double, D.HasOrigin a)
+  => Double
+  -> Double
+  -> a
+  -> a
 canvasMoveTo x y = D.moveTo (canvasPt x y)
 
--- | Build a polyline through top-left SVG canvas coordinates @(x, y)@.
+-- | Build a polyline through top-left SVG/Canvas coordinates @(x, y)@.
 -- Safely returns 'mempty' when fewer than two points are provided.
-canvasPolyline :: [(Double, Double)] -> SlideDiagram
+canvasPolyline
+  :: (D.V b ~ D.V2, D.N b ~ Double, D.Renderable (D.Path D.V2 Double) b)
+  => [(Double, Double)]
+  -> Diagram b
 canvasPolyline pts
   | length pts < 2 = mempty
   | otherwise = D.fromVertices (map (uncurry canvasPt) pts)
@@ -256,9 +266,13 @@ defaultDiagramArrowStyle col =
     }
 
 -- | Draw a styled directed arrow between two @diagrams@ points using
--- @diagrams-lib@'s 'D.arrowBetween''.
+-- @diagrams-lib@'s 'D.arrowBetween''. Works with both @SVG@ and @Canvas2D@.
 diagramArrowBetween
-  :: DiagramArrowStyle -> D.P2 Double -> D.P2 Double -> SlideDiagram
+  :: (D.V b ~ D.V2, D.N b ~ Double, D.Renderable (D.Path D.V2 Double) b)
+  => DiagramArrowStyle
+  -> D.P2 Double
+  -> D.P2 Double
+  -> Diagram b
 diagramArrowBetween sty p0 p1 =
   let baseShaft = mempty # D.lc sty.color # D.lwL sty.strokeWidth
       shaftSty =
@@ -275,24 +289,38 @@ diagramArrowBetween sty p0 p1 =
           }
    in D.arrowBetween' opts p0 p1
 
--- | Crisp centered SVG text for @diagrams-svg@ with stroke explicitly disabled
--- (@# D.lw D.none@) so glyphs never acquire an unwanted black outline.
-diagramText :: Text -> SlideDiagram
+-- | Crisp centered text for @diagrams-svg@ and @Canvas2D@ with stroke
+-- explicitly disabled (@# D.lw D.none@) so glyphs never acquire an unwanted
+-- black outline.
+diagramText
+  :: (D.V b ~ D.V2, D.N b ~ Double, D.Renderable (DText.Text Double) b)
+  => Text
+  -> Diagram b
 diagramText t = D.text (T.unpack t) # D.lw D.none
 
--- | Crisp aligned SVG text for @diagrams-svg@ with stroke explicitly disabled.
-diagramAlignedText :: Double -> Double -> Text -> SlideDiagram
+-- | Crisp aligned text for @diagrams-svg@ and @Canvas2D@ with stroke
+-- explicitly disabled.
+diagramAlignedText
+  :: (D.V b ~ D.V2, D.N b ~ Double, D.Renderable (DText.Text Double) b)
+  => Double
+  -> Double
+  -> Text
+  -> Diagram b
 diagramAlignedText ax ay t = D.alignedText ax ay (T.unpack t) # D.lw D.none
 
--- | Lock a 'SlideDiagram''s envelope strictly to @(0, 0)..(w, h)@ in top-left
--- canvas coordinates so @diagrams-svg@ emits exact @viewBox="0.0 0.0 w h"@
--- and browser pointer coordinates never drift.
-pinCanvas :: Double -> Double -> SlideDiagram -> SlideDiagram
+-- | Lock a @diagrams@ diagram's envelope strictly to @(0, 0)..(w, h)@ in
+-- top-left canvas coordinates so @viewBox@ and Canvas 2D coordinates match
+-- pointer events 1:1. Works with any backend and any query monoid @m@.
+pinCanvas
+  :: D.Monoid' m
+  => Double
+  -> Double
+  -> D.QDiagram b D.V2 Double m
+  -> D.QDiagram b D.V2 Double m
 pinCanvas w h dia =
-  let frameBox :: SlideDiagram
+  let frameBox :: D.Path D.V2 Double
       frameBox =
         D.rect w h
-          # D.lw D.none
           # D.moveTo (D.p2 (w / 2, -(h / 2)))
    in D.withEnvelope frameBox dia
 

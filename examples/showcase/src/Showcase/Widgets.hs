@@ -1,3 +1,5 @@
+{-# LANGUAGE DerivingStrategies #-}
+
 -- | Showcase-specific Dunai FRP animation widgets (@EasingCurve@ and
 -- @StepGraph@), kept outside core @slidenotes-frp@ in this standalone deck
 -- project and merged with 'defaultWidgetRegistry'.
@@ -6,6 +8,8 @@ module Showcase.Widgets
   , easingCurveMSF
   , easingCurveStepsMSF
   , easingCurveWidget
+  , StepGraphState (..)
+  , stepGraphTimeline
   , stepGraphMSF
   , stepGraphWidget
   )
@@ -20,13 +24,16 @@ import qualified Diagrams.Prelude as D
 import qualified Lucid            as L
 import           Text.Read        (readMaybe)
 
-import Slidenotes.FRP.Easing     (Easing, easeOutCubic, lerp, parseEasing)
+import Slidenotes.FRP.Canvas2D   (CanvasDiagram, canvasDiagramHtml)
+import Slidenotes.FRP.Easing     (Easing, clamp01, easeOutBack, easeOutCubic,
+                                  lerp, parseEasing)
 import Slidenotes.FRP.Scene      (DiagramArrowStyle (..), SlideDiagram,
                                   canvasMoveTo, canvasPt, canvasSvgOptions,
                                   defaultDiagramArrowStyle, diagramArrowBetween,
                                   diagramText, parseCssColour,
                                   renderDiagramHtml, renderHtml)
 import Slidenotes.FRP.StepCanvas (pairWithFrame, stepValue)
+import Slidenotes.FRP.Timeline   (clickTimeline, delay, tween)
 import Slidenotes.FRP.Types      (ThemePalette (..), WidgetFrame (..),
                                   WidgetMSF, WidgetProps (..))
 import Slidenotes.FRP.Widgets    (WidgetRegistry, defaultWidgetRegistry)
@@ -121,41 +128,84 @@ easingCurveWidget wp =
                                     L.toHtmlRaw caption
                         )
 
--- | Live Dunai FRP 3-step pipeline graph morphing diagram built with @diagrams-lib@.
-stepGraphMSF :: WidgetMSF SlideDiagram
+-- | Choreographed progress tracks for the 3-stage pipeline graph:
+-- click 1 draws edge 1 before node @IR@ pops in; click 2 draws edge 2 before
+-- node @Wasm@ pops in.
+data StepGraphState = StepGraphState
+  { edge1 :: !Double
+  , node1 :: !Double
+  , edge2 :: !Double
+  , node2 :: !Double
+  }
+  deriving stock (Show, Eq)
+
+-- | Declarative @active@ timeline for 'stepGraphMSF' preserving the
+-- @StepCanvas@ presentation invariant (staggered smooth forward choreography;
+-- instant backward/jump snap).
+stepGraphTimeline :: WidgetMSF StepGraphState
+stepGraphTimeline = clickTimeline $ \case
+  c
+    | c <= 0 ->
+        pure StepGraphState{edge1 = 0, node1 = 0, edge2 = 0, node2 = 0}
+    | c == 1 ->
+        StepGraphState
+          <$> tween 0.35 easeOutCubic 0 1
+          <*> delay 0.18 (tween 0.32 easeOutBack 0 1)
+          <*> pure 0
+          <*> pure 0
+    | otherwise ->
+        StepGraphState
+          <$> pure 1
+          <*> pure 1
+          <*> tween 0.35 easeOutCubic 0 1
+          <*> delay 0.18 (tween 0.32 easeOutBack 0 1)
+
+-- | Live Dunai FRP 3-step pipeline graph choreographed with
+-- "Slidenotes.FRP.Timeline" (@active@) and rendered through the pure
+-- 'Slidenotes.FRP.Canvas2D.Canvas2D' @diagrams@ backend for @Miso.Canvas@.
+stepGraphMSF :: WidgetMSF CanvasDiagram
 stepGraphMSF =
-  stepValue 0.55 easeOutCubic (\c -> fromIntegral (max 0 (min 2 c)))
-    `pairWithFrame` buildGraph
+  stepGraphTimeline `pairWithFrame` buildGraph
   where
-    buildGraph p frame =
+    buildGraph st frame =
       let w = max 280 frame.width
           h = max 160 frame.height
           pal = frame.palette
-          t1 = max 0 (min 1 p)
-          t2 = max 0 (min 1 (p - 1))
-          pA = canvasPt (w * 0.2) (h * 0.5)
-          pB =
-            canvasPt
-              (lerp (w * 0.35) (w * 0.5) t1)
-              (lerp (h * 0.5) (h * 0.28) t1)
-          pC =
-            canvasPt
-              (lerp (w * 0.5) (w * 0.8) t2)
-              (lerp (h * 0.28) (h * 0.58) t2)
-          arrowStyle col =
-            (defaultDiagramArrowStyle (parseCssColour col))
-              { headLength = 10
-              , headGap = 24
-              , tailGap = 24
-              , strokeWidth = 2.5
-              }
-          edge1 =
-            diagramArrowBetween (arrowStyle pal.accent) pA pB
-              # D.opacity t1
-          edge2 =
-            diagramArrowBetween (arrowStyle pal.green) pB pC
-              # D.opacity t2
-          node col pt txt op =
+          pA = (w * 0.2, h * 0.5)
+          pB = (w * 0.5, h * 0.28)
+          pC = (w * 0.8, h * 0.58)
+          drawEdge col (ax, ay) (bx, by) prog
+            | prog <= 0.01 = mempty
+            | otherwise =
+                let dx = bx - ax
+                    dy = by - ay
+                    dist = sqrt (dx * dx + dy * dy)
+                    gap = min 26 (dist * 0.25)
+                    (sx, sy, ex, ey) =
+                      if dist > 1e-3
+                        then
+                          let ux = dx / dist
+                              uy = dy / dist
+                           in ( ax + gap * ux
+                              , ay + gap * uy
+                              , bx - gap * ux
+                              , by - gap * uy
+                              )
+                        else (ax, ay, bx, by)
+                    cx = lerp sx ex prog
+                    cy = lerp sy ey prog
+                    sty =
+                      (defaultDiagramArrowStyle (parseCssColour col))
+                        { headLength = 10 * clamp01 (prog * 2.5)
+                        , headGap = 0
+                        , tailGap = 0
+                        , strokeWidth = 2.5
+                        }
+                 in diagramArrowBetween sty (canvasPt sx sy) (canvasPt cx cy)
+                      # D.opacity (clamp01 (prog * 2))
+          edge1Dia = drawEdge pal.accent pA pB st.edge1
+          edge2Dia = drawEdge pal.green pB pC st.edge2
+          node col (nx, ny) txt op sc =
             ( diagramText txt
                 # D.fontSizeL 13
                 # D.fc (parseCssColour pal.fg)
@@ -164,15 +214,27 @@ stepGraphMSF =
                   # D.lc (parseCssColour col)
                   # D.lwL 2.5
             )
-              # D.moveTo pt
-              # D.opacity op
-       in node pal.blue pA "MD" 1
-            <> node pal.accent pB "IR" (0.25 + 0.75 * t1)
-            <> node pal.green pC "Wasm" (0.15 + 0.85 * t2)
-            <> edge1
-            <> edge2
+              # D.scale (max 0.05 sc)
+              # canvasMoveTo nx ny
+              # D.opacity (clamp01 op)
+       in node pal.blue pA "MD" 1 1
+            <> node
+              pal.accent
+              pB
+              "IR"
+              (0.25 + 0.75 * clamp01 st.node1)
+              (lerp 0.72 1.0 st.node1)
+            <> node
+              pal.green
+              pC
+              "Wasm"
+              (0.15 + 0.85 * clamp01 st.node2)
+              (lerp 0.72 1.0 st.node2)
+            <> edge1Dia
+            <> edge2Dia
 
--- | Markdown widget factory for @::: {.widget name="StepGraph"}@.
+-- | Markdown widget factory for @::: {.widget name="StepGraph"}@, rendered
+-- via 'canvasDiagramHtml' (@Canvas2D@ × @Miso.Canvas@).
 stepGraphWidget :: WidgetProps -> WidgetMSF Text
 stepGraphWidget _wp =
   stepGraphMSF
@@ -180,5 +242,5 @@ stepGraphWidget _wp =
                         let w = max 280 fr.width
                             h = max 160 fr.height
                          in renderHtml
-                              (renderDiagramHtml (canvasSvgOptions w h) dia)
+                              (canvasDiagramHtml (canvasSvgOptions w h) dia)
                     )

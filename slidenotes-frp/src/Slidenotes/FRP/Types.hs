@@ -127,6 +127,7 @@ data WidgetEvent
   = WEPointerDown !Point
   | WEPointerMove !Point
   | WEPointerUp
+  | WEPointerHover !(Maybe Point)
   | WEHover !(Maybe Text)
   | WEAction !Text
   deriving stock (Show, Eq, Generic)
@@ -139,6 +140,10 @@ instance ToJSON WidgetEvent where
       Aeson.object ["type" .= ("pointermove" :: Text), "x" .= px, "y" .= py]
     WEPointerUp ->
       Aeson.object ["type" .= ("pointerup" :: Text)]
+    WEPointerHover (Just (Point px py)) ->
+      Aeson.object ["type" .= ("pointerhover" :: Text), "x" .= px, "y" .= py]
+    WEPointerHover Nothing ->
+      Aeson.object ["type" .= ("pointerhover" :: Text)]
     WEHover mId ->
       Aeson.object ["type" .= ("hover" :: Text), "id" .= mId]
     WEAction name ->
@@ -151,6 +156,10 @@ instance FromJSON WidgetEvent where
       "pointerdown" -> WEPointerDown <$> (Point <$> o .: "x" <*> o .: "y")
       "pointermove" -> WEPointerMove <$> (Point <$> o .: "x" <*> o .: "y")
       "pointerup" -> pure WEPointerUp
+      "pointerhover" -> do
+        mx <- o .:? "x"
+        my <- o .:? "y"
+        pure (WEPointerHover (Point <$> mx <*> my))
       "hover" -> WEHover <$> o .:? "id"
       "action" -> WEAction <$> o .: "name"
       other -> fail ("Unknown WidgetEvent type: " <> T.unpack other)

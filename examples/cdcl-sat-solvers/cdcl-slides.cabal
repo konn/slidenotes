@@ -57,7 +57,6 @@ library
     lucid2 >=0.0.2022 && <0.1,
     slidenotes-core >=0.1 && <0.2,
     slidenotes-frp >=0.1 && <0.2,
-    svg-builder >=0.1 && <0.2,
     text >=2.0 && <2.2,
     transformers >=0.5.6 && <0.7,
     validation-selective >=0.2 && <0.3,

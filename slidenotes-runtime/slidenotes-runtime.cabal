@@ -60,6 +60,7 @@ library
     Slidenotes.Runtime
     Slidenotes.Runtime.App
     Slidenotes.Runtime.Bridge
+    Slidenotes.Runtime.Canvas
     Slidenotes.Runtime.Model
     Slidenotes.Runtime.Overlay
     Slidenotes.Runtime.Widgets
@@ -75,6 +76,7 @@ library
     slidenotes-core >=0.1 && <0.2,
     slidenotes-frp >=0.1 && <0.2,
     text >=2.0 && <2.2,
+    transformers >=0.5.6 && <0.7,
 
 executable slidenotes-runtime
   import: defaults

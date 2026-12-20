@@ -2,10 +2,12 @@
 {-# LANGUAGE PatternSynonyms                                  #-}
 
 -- | Custom interactive Dunai FRP widgets for the CDCL SAT Solver lecture deck.
--- All vector figures (implication graphs, cuts, 1-UIP resolution graph, 4×4
--- Sudoku grid) are constructed with @diagrams-lib@ + @diagrams-svg@,
--- interactive hoverable AST nodes with typed @svg-builder@, and all HTML
--- controls/cards with @lucid2@ (zero raw HTML/SVG string concatenation).
+-- All vector figures are constructed purely with @diagrams-lib@: interactive
+-- canvases (implication-graph cut playground and hoverable/clickable Tseitin
+-- AST with @QDiagram@ 'hitTestCanvas') target @Slidenotes.FRP.Canvas2D@
+-- (@Miso.Canvas@), static figures (1-UIP resolution graph, small graph, 4×4
+-- Sudoku grid) target @diagrams-svg@, and all HTML controls/cards use @lucid2@
+-- (zero raw HTML/SVG string concatenation).
 module CDCL.Widgets
   ( -- * Implication Graph & Cut Validation
     ImplicationNode (..)
@@ -48,33 +50,33 @@ import           Data.Text                        (Text)
 import qualified Data.Text                        as T
 import           Diagrams.Prelude                 ((#))
 import qualified Diagrams.Prelude                 as D
+import qualified Diagrams.TwoD.Text               as DText
 import           GHC.Generics                     (Generic)
-import           Graphics.Svg                     ((<<-))
-import qualified Graphics.Svg                     as Svg
 import           Lucid                            (Html)
 import qualified Lucid                            as L
 import           Lucid.Base                       (makeAttributes)
-import           Numeric                          (showFFloat)
 import           Validation                       (Validation (..), validation)
 
 import Slidenotes.Core.Geometry   (PartitionObstacles (..), Point, Rect (..),
                                    closeStrokeToPolygon, defaultPartitionConfig,
-                                   escapeToRectFrame, pattern Point, pointX,
-                                   pointY, polyArcLength, trimSegment)
-import Slidenotes.FRP.Interaction (FreehandStroke, applyStrokeEvent,
-                                   emptyStroke, hoverPinWidget,
+                                   escapeToRectFrame, pattern Point,
+                                   polyArcLength)
+import Slidenotes.FRP.Canvas2D    (CanvasDiagram, InteractiveDiagram, Last,
+                                   canvasDiagramHtml, hitTestCanvas, noHit,
+                                   tagHit)
+import Slidenotes.FRP.Interaction (FreehandStroke, HoverPinState (..),
+                                   activeHoverPin, applyHoverPinWithHitTest,
+                                   applyStrokeEvent, emptyHoverPin, emptyStroke,
                                    interactiveStepWidget, strokeFromPoints,
                                    strokePoints)
 import Slidenotes.FRP.Scene       (DiagramArrowStyle (..), SlideDiagram,
                                    SvgFit (..), SvgOptions (..), canvasMoveTo,
-                                   canvasPoint, canvasSvgOptions,
-                                   defaultDiagramArrowStyle,
+                                   canvasPoint, canvasPt, canvasSvgOptions,
+                                   defaultDiagramArrowStyle, diagramAlignedText,
                                    diagramArrowBetween, diagramText,
                                    interactiveSvgOptions, parseCssColour,
                                    pointInPolygon, renderDiagram,
-                                   renderDiagramHtml, renderHtml,
-                                   svgArrowMarker, svgCanvasElement,
-                                   svgCanvasHtml, svgPointsAttr, svgToHtml)
+                                   renderDiagramHtml, renderHtml, svgToHtml)
 import Slidenotes.FRP.StepCanvas  (statefulWidget)
 import Slidenotes.FRP.Types       (ThemePalette (..), WidgetEvent (..),
                                    WidgetFrame (..), WidgetMSF,
@@ -396,8 +398,9 @@ presetCutState pts mName =
     , activePreset = mName
     }
 
--- | Interactive freehand implication-graph Cut playground built with typed
--- @svg-builder@ (for low-latency 60fps pointer dragging in Wasm) + @lucid2@.
+-- | Interactive freehand implication-graph Cut playground built purely with
+-- @diagrams-lib@ targeting 'Slidenotes.FRP.Canvas2D.Canvas2D' (@Miso.Canvas@)
+-- + @lucid2@.
 cdclCutDemoMSF :: WidgetProps -> WidgetMSF Text
 cdclCutDemoMSF wp =
   let initialPreset = Map.lookup "preset" wp.props
@@ -430,6 +433,7 @@ applyCutEvent st ev = case ev of
     st{stroke = applyStrokeEvent 4 ev st.stroke}
   WEPointerUp ->
     st{stroke = applyStrokeEvent 4 ev st.stroke}
+  WEPointerHover _ -> st
   WEAction act -> case act of
     "preset-A"    -> presetCutState presetCutA (Just "A")
     "preset-B"    -> presetCutState presetCutB (Just "B")
@@ -446,7 +450,7 @@ renderCutDemoHtml pal st = do
       svgOpts =
         (interactiveSvgOptions 640 310)
           { fit = SvgFitWidth (Just 232)
-          , cssClass = "sn-cdcl-svg sn-cdcl-drawable"
+          , cssClass = "sn-cdcl-canvas sn-cdcl-drawable"
           , ariaLabel = Just "CDCL 含意グラフ カット実験"
           }
   L.div_ [L.class_ "sn-cdcl-widget sn-cdcl-cut-demo"] $ do
@@ -463,7 +467,7 @@ renderCutDemoHtml pal st = do
           , makeAttributes "data-sn-action" "clear"
           ]
           "クリア"
-    svgCanvasHtml svgOpts (buildCutSvgBody pal strokePts verdict)
+    canvasDiagramHtml svgOpts (buildCutDiagram pal strokePts verdict)
     renderCutVerdictCard verdict
   where
     presetBtn :: Text -> Text -> Html ()
@@ -477,29 +481,8 @@ renderCutDemoHtml pal st = do
             ]
             (L.toHtml lbl)
 
--- | Precomputed trimmed endpoints for the 17 static implication-graph edges
--- so interactive dragging avoids redundant geometry work per frame.
-data CutEdgeGeom = CutEdgeGeom
-  { edgeKey :: !(Int, Int)
-  , startPt :: !Point
-  , endPt   :: !Point
-  }
-
-multistageEdgeGeoms :: [CutEdgeGeom]
-multistageEdgeGeoms =
-  [ let (sPt, ePt) = trimSegment 20 22 uNode.pos vNode.pos
-     in CutEdgeGeom
-          { edgeKey = e
-          , startPt = sPt
-          , endPt = ePt
-          }
-  | e@(u, v) <- multistageEdges
-  , Just uNode <- [Map.lookup u multistageNodeMap]
-  , Just vNode <- [Map.lookup v multistageNodeMap]
-  ]
-
-buildCutSvgBody :: ThemePalette -> [Point] -> CutVerdict -> Svg.Element
-buildCutSvgBody pal strokePts verdict =
+buildCutDiagram :: ThemePalette -> [Point] -> CutVerdict -> CanvasDiagram
+buildCutDiagram pal strokePts verdict =
   let (conflictSet, frontierSet, crossingSet, backwardSet) = case verdict of
         CutValid ca ->
           ( Set.fromList ca.conflictNodes
@@ -517,158 +500,79 @@ buildCutSvgBody pal strokePts verdict =
         _ -> (Set.empty, Set.empty, Set.empty, Set.empty)
       strokeCol = case verdict of
         CutValid ca
-          | ca.isFirstUIP -> pal.green
-          | ca.isAsserting -> pal.purple
-          | otherwise -> pal.amber
-        CutInvalid _ -> pal.red
-        CutIncomplete -> pal.amber
-        _ -> pal.purple
-      defsEl =
-        Svg.defs_
-          []
-          ( svgArrowMarker "sn-cut-arr-muted" pal.muted
-              <> svgArrowMarker "sn-cut-arr-cross" pal.purple
-              <> svgArrowMarker "sn-cut-arr-bad" pal.red
-          )
+          | ca.isFirstUIP -> parseCssColour pal.green
+          | ca.isAsserting -> parseCssColour pal.purple
+          | otherwise -> parseCssColour pal.amber
+        CutInvalid _ -> parseCssColour pal.red
+        CutIncomplete -> parseCssColour pal.amber
+        _ -> parseCssColour pal.purple
       bgFrame =
-        Svg.rect_
-          [ Svg.X_ <<- "4"
-          , Svg.Y_ <<- "4"
-          , Svg.Width_ <<- "632"
-          , Svg.Height_ <<- "302"
-          , Svg.Rx_ <<- "12"
-          , Svg.Fill_ <<- pal.surface
-          , Svg.Stroke_ <<- pal.border
-          , Svg.Stroke_width_ <<- "1.2"
-          ]
+        D.roundedRect 632 302 12
+          # D.fc (parseCssColour pal.surface)
+          # D.lc (parseCssColour pal.border)
+          # D.lwL 1.2
+          # D.moveTo (canvasPt 320 155)
       legend =
-        Svg.text_
-          [ Svg.X_ <<- "18"
-          , Svg.Y_ <<- "22"
-          , Svg.Font_size_ <<- "11"
-          , Svg.Fill_ <<- pal.muted
+        diagramAlignedText
+          0
+          0.5
+          "黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)"
+          # D.fontSizeL 11
+          # D.fc (parseCssColour pal.muted)
+          # canvasMoveTo 18 22
+      edgesDia =
+        mconcat
+          [ diagGraphEdge
+              pal
+              (Set.member e crossingSet)
+              (Set.member e backwardSet)
+              uNode
+              vNode
+          | e@(u, v) <- multistageEdges
+          , Just uNode <- [Map.lookup u multistageNodeMap]
+          , Just vNode <- [Map.lookup v multistageNodeMap]
           ]
-          (Svg.toElement ("黒: 過去の決定 (L1〜L3) ／ 白: 現レベル (L4, 4が決定) ／ 赤: 矛盾 (12, ¬12)" :: Text))
-      renderEdge eg =
-        let isBad = Set.member eg.edgeKey backwardSet
-            isCross = Set.member eg.edgeKey crossingSet
-            (col, sw, markerUrl, dashAttrs)
-              | isBad =
-                  ( pal.red
-                  , "3.2"
-                  , "url(#sn-cut-arr-bad)"
-                  , [Svg.Stroke_dasharray_ <<- "5 3"]
-                  )
-              | isCross = (pal.purple, "2.8", "url(#sn-cut-arr-cross)", [])
-              | otherwise = (pal.muted, "1.6", "url(#sn-cut-arr-muted)", [])
-         in Svg.line_
-              ( [ Svg.X1_ <<- fmtD (pointX eg.startPt)
-                , Svg.Y1_ <<- fmtD (pointY eg.startPt)
-                , Svg.X2_ <<- fmtD (pointX eg.endPt)
-                , Svg.Y2_ <<- fmtD (pointY eg.endPt)
-                , Svg.Stroke_ <<- col
-                , Svg.Stroke_width_ <<- sw
-                , Svg.Marker_end_ <<- markerUrl
-                ]
-                  <> dashAttrs
-              )
-      edgesEl = mconcat (map renderEdge multistageEdgeGeoms)
-      curveEl =
-        case strokePts of
-          (_ : _ : _) ->
-            let ptsTxt = svgPointsAttr strokePts
-                openEndMarkers =
-                  case (verdict, strokePts, reverse strokePts) of
-                    (CutIncomplete, p0 : _, pN : _) ->
-                      let allSegs = zip strokePts (drop 1 strokePts)
-                          otherEndSegs = zipWith const allSegs (drop 1 allSegs)
-                          trappedPts =
-                            [ ep
-                            | (ep, otherSegs) <-
-                                [(p0, drop 1 allSegs), (pN, otherEndSegs)]
-                            , escapeToRectFrame multistageObstacles ep otherSegs == Nothing
-                            ]
-                       in mconcat
-                            [ Svg.circle_
-                                [ Svg.Cx_ <<- fmtD ex
-                                , Svg.Cy_ <<- fmtD ey
-                                , Svg.R_ <<- "5"
-                                , Svg.Fill_ <<- pal.bg
-                                , Svg.Stroke_ <<- pal.amber
-                                , Svg.Stroke_width_ <<- "2.5"
-                                ]
-                            | Point ex ey <- trappedPts
-                            ]
-                    _ -> mempty
-             in Svg.polyline_
-                  [ Svg.Points_ <<- ptsTxt
-                  , Svg.Fill_ <<- "none"
-                  , Svg.Stroke_ <<- strokeCol
-                  , Svg.Stroke_width_ <<- "3.5"
-                  , Svg.Stroke_linecap_ <<- "round"
-                  , Svg.Stroke_linejoin_ <<- "round"
-                  , Svg.Stroke_dasharray_ <<- "8 5"
-                  ]
-                  <> openEndMarkers
-          _ -> mempty
-      renderNode n =
-        let isConflictSide = Set.member n.lit conflictSet
-            isFrontier = Set.member n.lit frontierSet
-            (fillCol, strokeNodeCol, txtCol)
-              | n.isConflict = (pal.red, pal.red, "#ffffff")
-              | n.level < 4 = (pal.fg, pal.fg, pal.bg)
-              | isConflictSide = ("#fff1f2", pal.red, pal.fg)
-              | otherwise =
-                  (pal.bg, if n.isDecision then pal.accent else pal.fg, pal.fg)
-            Point nx ny = n.pos
-            cx = fmtD nx
-            cy = fmtD ny
-            halo =
-              if isFrontier
-                then
-                  Svg.circle_
-                    [ Svg.Cx_ <<- cx
-                    , Svg.Cy_ <<- cy
-                    , Svg.R_ <<- "24"
-                    , Svg.Fill_ <<- pal.amber
-                    , Svg.Fill_opacity_ <<- "0.35"
-                    , Svg.Stroke_ <<- pal.amber
-                    , Svg.Stroke_width_ <<- "2"
-                    ]
-                else mempty
-            body =
-              Svg.circle_
-                [ Svg.Cx_ <<- cx
-                , Svg.Cy_ <<- cy
-                , Svg.R_ <<- "18.5"
-                , Svg.Fill_ <<- fillCol
-                , Svg.Stroke_ <<- strokeNodeCol
-                , Svg.Stroke_width_ <<- if n.isDecision then "2.6" else "1.8"
-                ]
-                <> Svg.text_
-                  [ Svg.X_ <<- cx
-                  , Svg.Y_ <<- fmtD (ny + 4.5)
-                  , Svg.Text_anchor_ <<- "middle"
-                  , Svg.Font_size_ <<- "13.5"
-                  , Svg.Font_weight_ <<- "700"
-                  , Svg.Fill_ <<- txtCol
-                  ]
-                  (Svg.toElement n.label)
-            lvlBadge =
-              if n.isDecision
-                then
-                  Svg.text_
-                    [ Svg.X_ <<- cx
-                    , Svg.Y_ <<- fmtD (ny + 32)
-                    , Svg.Text_anchor_ <<- "middle"
-                    , Svg.Font_size_ <<- "10"
-                    , Svg.Fill_ <<- pal.muted
-                    ]
-                    (Svg.toElement ("L" <> T.pack (show n.level)))
-                else mempty
-         in halo <> body <> lvlBadge
-      nodesEl = mconcat (map renderNode multistageNodes)
-   in defsEl <> bgFrame <> legend <> edgesEl <> curveEl <> nodesEl
+      curveDia = case strokePts of
+        (_ : _ : _) ->
+          let openEndMarkers =
+                case (verdict, strokePts, reverse strokePts) of
+                  (CutIncomplete, p0 : _, pN : _) ->
+                    let allSegs = zip strokePts (drop 1 strokePts)
+                        otherEndSegs = zipWith const allSegs (drop 1 allSegs)
+                        trappedPts =
+                          [ ep
+                          | (ep, otherSegs) <-
+                              [(p0, drop 1 allSegs), (pN, otherEndSegs)]
+                          , escapeToRectFrame multistageObstacles ep otherSegs == Nothing
+                          ]
+                     in mconcat
+                          [ D.circle 5
+                              # D.fc (parseCssColour pal.bg)
+                              # D.lc (parseCssColour pal.amber)
+                              # D.lwL 2.5
+                              # D.moveTo (canvasPoint ep)
+                          | ep <- trappedPts
+                          ]
+                  _ -> mempty
+              strokePath =
+                D.fromVertices (map canvasPoint strokePts)
+                  # D.lc strokeCol
+                  # D.lwL 3.5
+                  # D.lineCap D.LineCapRound
+                  # D.lineJoin D.LineJoinRound
+                  # D.dashingL [8, 5] 0
+           in openEndMarkers <> strokePath
+        _ -> mempty
+      nodesDia =
+        mconcat
+          [ diagCutNode
+              pal
+              (Set.member n.lit conflictSet)
+              (Set.member n.lit frontierSet)
+              n
+          | n <- multistageNodes
+          ]
+   in nodesDia <> curveDia <> edgesDia <> legend <> bgFrame
 
 renderCutVerdictCard :: CutVerdict -> Html ()
 renderCutVerdictCard = \case
@@ -941,12 +845,23 @@ litChipSuccess l = L.span_ [L.class_ "sn-lit-chip sn-lit-uip"] (litHtml l)
 --------------------------------------------------------------------------------
 
 -- | Interactive Tseitin transformation explorer for @¬(P ∧ Q) ∨ R@, built
--- with typed @svg-builder@ (for per-node @data-sn-hover@ / @data-sn-action@)
--- and @lucid2@.
+-- purely with @diagrams-lib@ targeting 'Slidenotes.FRP.Canvas2D.Canvas2D'
+-- (@Miso.Canvas@) with @QDiagram@ 'hitTestCanvas' hit-testing and @lucid2@.
 tseitinCnfDemoMSF :: WidgetProps -> WidgetMSF Text
 tseitinCnfDemoMSF _wp =
-  hoverPinWidget
-    (\pal active pinned -> renderHtml (renderTseitinDemoHtml pal active pinned))
+  statefulWidget emptyHoverPin $ \frame -> do
+    modify'
+      ( \st0 ->
+          foldl
+            (flip (applyHoverPinWithHitTest (hitTestCanvas tseitinHitDiagram)))
+            st0
+            frame.events
+      )
+    st1 <- get
+    pure
+      ( renderHtml
+          (renderTseitinDemoHtml frame.palette (activeHoverPin st1) st1.pinned)
+      )
 
 data TseitinNodeSpec = TseitinNodeSpec
   { nid       :: !Text
@@ -1007,115 +922,94 @@ tseitinClauseGroups =
       ]
   ]
 
-renderTseitinAstSvg :: ThemePalette -> Maybe Text -> Svg.Element
-renderTseitinAstSvg pal active =
+-- | Precomputed 6-node hit-test diagram for O(6) pointer hover/click sampling
+-- via @diagrams-lib@'s 'hitTestCanvas'.
+tseitinHitDiagram :: InteractiveDiagram (Last Text)
+tseitinHitDiagram =
+  mconcat
+    [ tagHit n.nid (D.circle 24 # D.moveTo (canvasPoint n.pos))
+    | n <- tseitinNodes
+    ]
+
+buildTseitinAstDiagram
+  :: ThemePalette -> Maybe Text -> InteractiveDiagram (Last Text)
+buildTseitinAstDiagram pal active =
   let nodeMap = Map.fromList [(n.nid, n) | n <- tseitinNodes]
-      bgRect =
-        Svg.rect_
-          [ Svg.X_ <<- "4"
-          , Svg.Y_ <<- "4"
-          , Svg.Width_ <<- "268"
-          , Svg.Height_ <<- "304"
-          , Svg.Rx_ <<- "12"
-          , Svg.Fill_ <<- pal.surface
-          , Svg.Stroke_ <<- pal.border
-          , Svg.Stroke_width_ <<- "1.2"
-          ]
+      white = sRGB24 0xff 0xff 0xff
+      bgFrame =
+        noHit
+          ( D.roundedRect 268 304 12
+              # D.fc (parseCssColour pal.surface)
+              # D.lc (parseCssColour pal.border)
+              # D.lwL 1.2
+              # D.moveTo (canvasPt 138 156)
+          )
       hintTxt =
-        Svg.text_
-          [ Svg.X_ <<- "16"
-          , Svg.Y_ <<- "24"
-          , Svg.Font_size_ <<- "11"
-          , Svg.Fill_ <<- pal.muted
-          ]
-          (Svg.toElement ("ノードにマウスオーバー（クリックで固定）" :: Text))
-      edgeEls =
-        mconcat
-          [ let isHi = active == Just u || active == Just v
-             in Svg.line_
-                  [ Svg.X1_ <<- fmtD (pointX nu.pos)
-                  , Svg.Y1_ <<- fmtD (pointY nu.pos)
-                  , Svg.X2_ <<- fmtD (pointX nv.pos)
-                  , Svg.Y2_ <<- fmtD (pointY nv.pos)
-                  , Svg.Stroke_ <<- (if isHi then pal.accent else pal.border)
-                  , Svg.Stroke_width_ <<- (if isHi then "3" else "2")
-                  ]
-          | (u, v) <- tseitinEdges
-          , Just nu <- [Map.lookup u nodeMap]
-          , Just nv <- [Map.lookup v nodeMap]
-          ]
-      nodeEls =
+        noHit
+          ( diagramAlignedText 0 0.5 "ノードにマウスオーバー（クリックで固定）"
+              # D.fontSizeL 11
+              # D.fc (parseCssColour pal.muted)
+              # canvasMoveTo 16 20
+          )
+      edgesDia =
+        noHit $
+          mconcat
+            [ let isHi = active == Just u || active == Just v
+               in D.fromVertices [canvasPoint nu.pos, canvasPoint nv.pos]
+                    # D.lc (parseCssColour (if isHi then pal.accent else pal.border))
+                    # D.lwL (if isHi then 3 else 2)
+            | (u, v) <- tseitinEdges
+            , Just nu <- [Map.lookup u nodeMap]
+            , Just nv <- [Map.lookup v nodeMap]
+            ]
+      nodesDia =
         mconcat
           [ let isActive = active == Just n.nid
-                col = resolveThemeColor pal n.colorKey
-                fillCol = if isActive then col else pal.bg
-                txtCol = if isActive then "#ffffff" else pal.fg
-                rad = if n.nid `elem` ["P", "Q", "R"] then "20" else "22"
-                Point nx ny = n.pos
+                col = parseCssColour (resolveThemeColor pal n.colorKey)
+                fillCol = if isActive then col else parseCssColour pal.bg
+                txtCol = if isActive then white else parseCssColour pal.fg
+                rad = if n.nid `elem` ["P", "Q", "R"] then 20 else 22
                 halo =
                   if isActive
                     then
-                      Svg.circle_
-                        [ Svg.Cx_ <<- fmtD nx
-                        , Svg.Cy_ <<- fmtD ny
-                        , Svg.R_ <<- "28"
-                        , Svg.Fill_ <<- col
-                        , Svg.Fill_opacity_ <<- "0.22"
-                        ]
+                      D.circle 28
+                        # D.fc col
+                        # D.opacity 0.22
+                        # D.lw D.none
                     else mempty
+                body =
+                  diagramText n.symbol
+                    # D.fontSizeL 17
+                    # D.bold
+                    # D.fc txtCol
+                    <> D.circle rad
+                      # D.fc fillCol
+                      # D.lc col
+                      # D.lwL (if isActive then 3 else 2)
                 subTag =
                   if n.nid /= n.symbol
                     then
-                      Svg.text_
-                        [ Svg.X_ <<- fmtD (nx + 27)
-                        , Svg.Y_ <<- fmtD (ny + 5)
-                        , Svg.Font_size_ <<- "13"
-                        , Svg.Font_weight_ <<- "700"
-                        , Svg.Fill_ <<- col
-                        ]
-                        (Svg.toElement n.title)
+                      diagramAlignedText 0 0.5 n.title
+                        # D.fontSizeL 13
+                        # D.bold
+                        # D.fc col
+                        # canvasMoveTo 27 0
                     else mempty
-             in Svg.g_
-                  [ Svg.Class_ <<- "sn-ts-node"
-                  , Svg.makeAttribute "data-sn-hover" n.nid
-                  , Svg.makeAttribute "data-sn-action" ("pin:" <> n.nid)
-                  , Svg.Style_ <<- "cursor:pointer"
-                  ]
-                  ( halo
-                      <> Svg.circle_
-                        [ Svg.Cx_ <<- fmtD nx
-                        , Svg.Cy_ <<- fmtD ny
-                        , Svg.R_ <<- rad
-                        , Svg.Fill_ <<- fillCol
-                        , Svg.Stroke_ <<- col
-                        , Svg.Stroke_width_ <<- (if isActive then "3" else "2")
-                        ]
-                      <> Svg.text_
-                        [ Svg.X_ <<- fmtD nx
-                        , Svg.Y_ <<- fmtD (ny + 6)
-                        , Svg.Text_anchor_ <<- "middle"
-                        , Svg.Font_size_ <<- "17"
-                        , Svg.Font_weight_ <<- "700"
-                        , Svg.Fill_ <<- txtCol
-                        ]
-                        (Svg.toElement n.symbol)
-                      <> subTag
-                  )
+             in tagHit n.nid ((body <> subTag <> halo) # D.moveTo (canvasPoint n.pos))
           | n <- tseitinNodes
           ]
-   in svgCanvasElement
-        ( (canvasSvgOptions 276 312)
-            { fit = SvgFitWidth (Just 280)
-            , cssClass = "sn-ts-svg"
-            , ariaLabel = Just "Tseitin 構文木"
-            }
-        )
-        (bgRect <> hintTxt <> edgeEls <> nodeEls)
+   in nodesDia <> edgesDia <> hintTxt <> bgFrame
 
 renderTseitinDemoHtml
   :: ThemePalette -> Maybe Text -> Maybe Text -> Html ()
 renderTseitinDemoHtml pal active pinned = do
   let nodeMap = Map.fromList [(n.nid, n) | n <- tseitinNodes]
+      astCanvasOpts =
+        (interactiveSvgOptions 276 312)
+          { fit = SvgFitWidth (Just 280)
+          , cssClass = "sn-ts-canvas"
+          , ariaLabel = Just "Tseitin 構文木"
+          }
       groupHtml :: TseitinClauseGroup -> Html ()
       groupHtml g =
         let groupActive = active == Just g.owner
@@ -1153,7 +1047,8 @@ renderTseitinDemoHtml pal active pinned = do
                     )
   L.div_ [L.class_ "sn-cdcl-widget sn-ts-demo"] $ do
     L.div_ [L.class_ "sn-ts-grid"] $ do
-      L.div_ [L.class_ "sn-ts-ast"] (svgToHtml (renderTseitinAstSvg pal active))
+      L.div_ [L.class_ "sn-ts-ast"] $
+        canvasDiagramHtml astCanvasOpts (buildTseitinAstDiagram pal active)
       L.div_ [L.class_ "sn-ts-cnf"] $ do
         L.div_ [L.class_ "sn-ts-cnf-title"] "対応する CNF 節（全 9 節）"
         mapM_ groupHtml tseitinClauseGroups
@@ -1316,12 +1211,13 @@ cdclWidgets =
 --------------------------------------------------------------------------------
 
 diagGraphEdge
-  :: ThemePalette
+  :: (D.V b ~ D.V2, D.N b ~ Double, D.Renderable (D.Path D.V2 Double) b)
+  => ThemePalette
   -> Bool
   -> Bool
   -> ImplicationNode
   -> ImplicationNode
-  -> SlideDiagram
+  -> D.Diagram b
 diagGraphEdge pal isCross isBad u v =
   let (col, sw, dash)
         | isBad = (parseCssColour pal.red, 3.2, [5, 3])
@@ -1337,7 +1233,16 @@ diagGraphEdge pal isCross isBad u v =
    in diagramArrowBetween sty (canvasPoint u.pos) (canvasPoint v.pos)
 
 diagCutNode
-  :: ThemePalette -> Bool -> Bool -> ImplicationNode -> SlideDiagram
+  :: ( D.V b ~ D.V2
+     , D.N b ~ Double
+     , D.Renderable (D.Path D.V2 Double) b
+     , D.Renderable (DText.Text Double) b
+     )
+  => ThemePalette
+  -> Bool
+  -> Bool
+  -> ImplicationNode
+  -> D.Diagram b
 diagCutNode pal isConflictSide isFrontier n =
   let white = sRGB24 0xff 0xff 0xff
       softRose = sRGB24 0xff 0xf1 0xf2
@@ -1381,7 +1286,15 @@ diagCutNode pal isConflictSide isFrontier n =
    in (body <> halo <> lvlBadge) # D.moveTo (canvasPoint n.pos)
 
 diagResNode
-  :: ThemePalette -> Maybe (Colour Double) -> ImplicationNode -> SlideDiagram
+  :: ( D.V b ~ D.V2
+     , D.N b ~ Double
+     , D.Renderable (D.Path D.V2 Double) b
+     , D.Renderable (DText.Text Double) b
+     )
+  => ThemePalette
+  -> Maybe (Colour Double)
+  -> ImplicationNode
+  -> D.Diagram b
 diagResNode pal mHighlight n =
   let white = sRGB24 0xff 0xff 0xff
       paleRose = sRGB24 0xfe 0xe2 0xe2
@@ -1422,6 +1335,3 @@ litHtml n
 
 commaList :: [Html ()] -> Html ()
 commaList = sequence_ . intersperse ", "
-
-fmtD :: Double -> Text
-fmtD v = T.pack (showFFloat (Just 1) v "")
