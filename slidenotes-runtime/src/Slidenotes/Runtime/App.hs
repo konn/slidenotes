@@ -444,7 +444,7 @@ viewNormalStage st mOverlay =
           <> fmtPx lw
           <> ";height:"
           <> fmtPx lh
-          <> ";transform:translate(-50%,-50%) scale("
+          <> ";transform:scale("
           <> fmtNum scale
           <> ");"
       hudText = formatHudCounter st
@@ -525,7 +525,7 @@ viewPresenter st =
           <> fmtPx lw
           <> ";height:"
           <> fmtPx lh
-          <> ";transform:translate(-50%,-50%) scale("
+          <> ";transform:scale("
           <> fmtNum scale
           <> ");"
    in H.div_

@@ -937,7 +937,20 @@ export function installSnBridge() {
       renderInkLayer(slideIdx);
       attachPointerTools();
 
-      // Apply slide transition class on forward navigation
+      // Apply slide transition class on forward navigation and clear it once
+      // the animation finishes so the browser drops any GPU compositor layer
+      // and keeps text vector-rasterized at the scaled display resolution.
+      if (!host.dataset.snTrCleanupBound) {
+        host.dataset.snTrCleanupBound = "1";
+        const clearTransitionClasses = (ev) => {
+          if (ev.target !== host) return;
+          for (const c of Array.from(host.classList)) {
+            if (c.startsWith("sn-tr-")) host.classList.remove(c);
+          }
+        };
+        host.addEventListener("animationend", clearTransitionClasses);
+        host.addEventListener("animationcancel", clearTransitionClasses);
+      }
       for (const c of Array.from(host.classList)) {
         if (c.startsWith("sn-tr-")) host.classList.remove(c);
       }

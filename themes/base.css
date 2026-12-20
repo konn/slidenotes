@@ -36,15 +36,17 @@ body {
 
 .sn-viewport-inner {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
   height: 100%;
   overflow: hidden;
 }
 
 .sn-canvas-frame {
-  position: absolute;
-  top: 50%;
-  left: 50%;
+  position: relative;
+  flex: 0 0 auto;
   transform-origin: center center;
   background: var(--sn-bg, #ffffff);
   color: var(--sn-fg, #0f172a);
@@ -57,7 +59,6 @@ body {
   position: relative;
   width: 100%;
   height: 100%;
-  will-change: transform, opacity, clip-path;
 }
 
 .sn-overlay-host {
@@ -416,35 +417,35 @@ body {
 }
 
 .sn-visible.sn-anim-fade:not(.sn-snap) {
-  animation: sn-fade-in var(--sn-dur, 0.35s) var(--sn-ease, ease-out) var(--sn-delay, 0s) both;
+  animation: sn-fade-in var(--sn-dur, 0.35s) var(--sn-ease, ease-out) var(--sn-delay, 0s) backwards;
 }
 
 .sn-visible.sn-anim-pop:not(.sn-snap) {
-  animation: sn-pop-in var(--sn-dur, 0.36s) var(--sn-ease, cubic-bezier(0.34, 1.56, 0.64, 1)) var(--sn-delay, 0s) both;
+  animation: sn-pop-in var(--sn-dur, 0.36s) var(--sn-ease, cubic-bezier(0.34, 1.56, 0.64, 1)) var(--sn-delay, 0s) backwards;
 }
 
 .sn-visible.sn-anim-drop:not(.sn-snap) {
-  animation: sn-drop-in var(--sn-dur, 0.4s) var(--sn-ease, cubic-bezier(0.22, 1, 0.36, 1)) var(--sn-delay, 0s) both;
+  animation: sn-drop-in var(--sn-dur, 0.4s) var(--sn-ease, cubic-bezier(0.22, 1, 0.36, 1)) var(--sn-delay, 0s) backwards;
 }
 
 .sn-visible.sn-anim-scale:not(.sn-snap) {
-  animation: sn-scale-in var(--sn-dur, 0.35s) var(--sn-ease, ease-out) var(--sn-delay, 0s) both;
+  animation: sn-scale-in var(--sn-dur, 0.35s) var(--sn-ease, ease-out) var(--sn-delay, 0s) backwards;
 }
 
 .sn-visible.sn-anim-wipe-right:not(.sn-snap) {
-  animation: sn-wipe-right var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) both;
+  animation: sn-wipe-right var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) backwards;
 }
 
 .sn-visible.sn-anim-wipe-left:not(.sn-snap) {
-  animation: sn-wipe-left var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) both;
+  animation: sn-wipe-left var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) backwards;
 }
 
 .sn-visible.sn-anim-wipe-down:not(.sn-snap) {
-  animation: sn-wipe-down var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) both;
+  animation: sn-wipe-down var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) backwards;
 }
 
 .sn-visible.sn-anim-wipe-up:not(.sn-snap) {
-  animation: sn-wipe-up var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) both;
+  animation: sn-wipe-up var(--sn-dur, 0.42s) var(--sn-ease, ease-out) var(--sn-delay, 0s) backwards;
 }
 
 /* TikZ-style SVG path draw animation */
@@ -498,43 +499,57 @@ body {
   to { stroke-dashoffset: 0; }
 }
 
-/* Slide-to-slide transitions */
+/* Slide-to-slide transitions (only promote GPU layer while actively transitioning) */
+.sn-tr-fade,
+.sn-tr-dissolve,
+.sn-tr-swap,
+.sn-tr-wipe-left,
+.sn-tr-wipe-right,
+.sn-tr-wipe-up,
+.sn-tr-wipe-down,
+.sn-tr-slide-left,
+.sn-tr-push,
+.sn-tr-slide-right,
+.sn-tr-zoom {
+  will-change: transform, opacity, clip-path;
+}
+
 .sn-tr-fade,
 .sn-tr-dissolve {
-  animation: sn-fade-in 0.35s ease-out both;
+  animation: sn-fade-in 0.35s ease-out backwards;
 }
 
 .sn-tr-swap {
-  animation: sn-tr-swap-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: sn-tr-swap-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .sn-tr-wipe-left {
-  animation: sn-wipe-left 0.42s ease-out both;
+  animation: sn-wipe-left 0.42s ease-out backwards;
 }
 
 .sn-tr-wipe-right {
-  animation: sn-wipe-right 0.42s ease-out both;
+  animation: sn-wipe-right 0.42s ease-out backwards;
 }
 
 .sn-tr-wipe-up {
-  animation: sn-wipe-up 0.42s ease-out both;
+  animation: sn-wipe-up 0.42s ease-out backwards;
 }
 
 .sn-tr-wipe-down {
-  animation: sn-wipe-down 0.42s ease-out both;
+  animation: sn-wipe-down 0.42s ease-out backwards;
 }
 
 .sn-tr-slide-left,
 .sn-tr-push {
-  animation: sn-slide-left-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: sn-slide-left-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .sn-tr-slide-right {
-  animation: sn-slide-right-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: sn-slide-right-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .sn-tr-zoom {
-  animation: sn-scale-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: sn-scale-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes sn-tr-swap-in {
