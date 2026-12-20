@@ -1,3 +1,5 @@
+{-# LANGUAGE PatternSynonyms #-}
+
 module Slidenotes.FRP.WidgetsSpec
   ( test_widgets
   )
@@ -11,7 +13,7 @@ import Graphics.Svg qualified as Svg
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase)
 
-import Slidenotes.Core.Geometry (Point2 (..))
+import Slidenotes.Core.Geometry (pattern Point)
 import Slidenotes.Core.Types (StepDirection (..))
 import Slidenotes.FRP.Scene
 import Slidenotes.FRP.StepCanvas (runWidgetFrames)

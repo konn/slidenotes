@@ -1,5 +1,6 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | Declarative vector graphics and @diagrams-svg@ / @lucid2@ bridges for
 -- @slidenotes-frp@. Supports both full @diagrams-lib@ ('Diagram' 'SVG')
@@ -92,7 +93,7 @@ import Lucid (Html)
 import Lucid qualified
 import Numeric (showFFloat)
 
-import Slidenotes.Core.Geometry (Point)
+import Slidenotes.Core.Geometry (Point, pointToJSON, pattern Point)
 
 --------------------------------------------------------------------------------
 -- Safe Responsive SVG Output Helpers & diagrams-svg Bridge
@@ -601,46 +602,46 @@ renderSceneBody scene = arrowDefs <> go defaultStyle scene
     go st (SceneTransform tr inner) =
       Svg.g_ [Svg.Transform_ <<- tr] (go st inner)
     go st (SceneStyled f inner) = go (f st) inner
-    go st (SceneCircle c r) =
+    go st (SceneCircle (Point cx cy) r) =
       Svg.circle_
-        ( [ Svg.Cx_ <<- fmtD c.x
-          , Svg.Cy_ <<- fmtD c.y
+        ( [ Svg.Cx_ <<- fmtD cx
+          , Svg.Cy_ <<- fmtD cy
           , Svg.R_ <<- fmtD r
           ]
             <> svgStyleAttrs st
         )
-    go st (SceneEllipse c rx ry) =
+    go st (SceneEllipse (Point cx cy) rx ry) =
       Svg.ellipse_
-        ( [ Svg.Cx_ <<- fmtD c.x
-          , Svg.Cy_ <<- fmtD c.y
+        ( [ Svg.Cx_ <<- fmtD cx
+          , Svg.Cy_ <<- fmtD cy
           , Svg.Rx_ <<- fmtD rx
           , Svg.Ry_ <<- fmtD ry
           ]
             <> svgStyleAttrs st
         )
-    go st (SceneRect p rw rh rx) =
+    go st (SceneRect (Point px py) rw rh rx) =
       Svg.rect_
-        ( [ Svg.X_ <<- fmtD p.x
-          , Svg.Y_ <<- fmtD p.y
+        ( [ Svg.X_ <<- fmtD px
+          , Svg.Y_ <<- fmtD py
           , Svg.Width_ <<- fmtD rw
           , Svg.Height_ <<- fmtD rh
           ]
             <> ([Svg.Rx_ <<- fmtD rx | rx > 0])
             <> svgStyleAttrs st
         )
-    go st (SceneLine a b) =
+    go st (SceneLine (Point ax ay) (Point bx by)) =
       Svg.line_
-        ( [ Svg.X1_ <<- fmtD a.x
-          , Svg.Y1_ <<- fmtD a.y
-          , Svg.X2_ <<- fmtD b.x
-          , Svg.Y2_ <<- fmtD b.y
+        ( [ Svg.X1_ <<- fmtD ax
+          , Svg.Y1_ <<- fmtD ay
+          , Svg.X2_ <<- fmtD bx
+          , Svg.Y2_ <<- fmtD by
           ]
             <> svgStyleAttrs st
         )
     go st (ScenePolyline pts) =
       Svg.polyline_
         ( [ Svg.Points_
-              <<- T.intercalate " " [fmtD p.x <> "," <> fmtD p.y | p <- pts]
+              <<- T.intercalate " " [fmtD px <> "," <> fmtD py | Point px py <- pts]
           ]
             <> svgStyleAttrs st
         )
@@ -672,20 +673,20 @@ renderSceneBody scene = arrowDefs <> go defaultStyle scene
           ]
             <> svgStyleAttrs st
         )
-    go st (SceneArrow a b) =
+    go st (SceneArrow (Point ax ay) (Point bx by)) =
       Svg.line_
-        ( [ Svg.X1_ <<- fmtD a.x
-          , Svg.Y1_ <<- fmtD a.y
-          , Svg.X2_ <<- fmtD b.x
-          , Svg.Y2_ <<- fmtD b.y
+        ( [ Svg.X1_ <<- fmtD ax
+          , Svg.Y1_ <<- fmtD ay
+          , Svg.X2_ <<- fmtD bx
+          , Svg.Y2_ <<- fmtD by
           , Svg.Marker_end_ <<- "url(#sn-frp-arrow)"
           ]
             <> svgStyleAttrs st
         )
-    go st (SceneText p txt) =
+    go st (SceneText (Point px py) txt) =
       Svg.text_
-        [ Svg.X_ <<- fmtD p.x
-        , Svg.Y_ <<- fmtD p.y
+        [ Svg.X_ <<- fmtD px
+        , Svg.Y_ <<- fmtD py
         , Svg.Fill_ <<- maybe "currentColor" id (st.fill `orElse` st.stroke)
         , Svg.Font_size_ <<- fmtD st.fontSize
         , Svg.Font_family_ <<- st.fontFamily
@@ -732,14 +733,14 @@ instance ToJSON CanvasOp where
     OpCircle c r st ->
       Aeson.object
         [ "op" .= ("circle" :: Text)
-        , "c" .= c
+        , "c" .= pointToJSON c
         , "r" .= r
         , "style" .= styleJson st
         ]
     OpEllipse c rx ry st ->
       Aeson.object
         [ "op" .= ("ellipse" :: Text)
-        , "c" .= c
+        , "c" .= pointToJSON c
         , "rx" .= rx
         , "ry" .= ry
         , "style" .= styleJson st
@@ -747,7 +748,7 @@ instance ToJSON CanvasOp where
     OpRect p w h rx st ->
       Aeson.object
         [ "op" .= ("rect" :: Text)
-        , "p" .= p
+        , "p" .= pointToJSON p
         , "w" .= w
         , "h" .= h
         , "rx" .= rx
@@ -755,31 +756,38 @@ instance ToJSON CanvasOp where
         ]
     OpLine a b st ->
       Aeson.object
-        ["op" .= ("line" :: Text), "a" .= a, "b" .= b, "style" .= styleJson st]
+        [ "op" .= ("line" :: Text)
+        , "a" .= pointToJSON a
+        , "b" .= pointToJSON b
+        , "style" .= styleJson st
+        ]
     OpPolyline pts st ->
       Aeson.object
-        ["op" .= ("polyline" :: Text), "pts" .= pts, "style" .= styleJson st]
+        [ "op" .= ("polyline" :: Text)
+        , "pts" .= map pointToJSON pts
+        , "style" .= styleJson st
+        ]
     OpQuad p0 p1 p2 st ->
       Aeson.object
         [ "op" .= ("quad" :: Text)
-        , "p0" .= p0
-        , "p1" .= p1
-        , "p2" .= p2
+        , "p0" .= pointToJSON p0
+        , "p1" .= pointToJSON p1
+        , "p2" .= pointToJSON p2
         , "style" .= styleJson st
         ]
     OpCubic p0 p1 p2 p3 st ->
       Aeson.object
         [ "op" .= ("cubic" :: Text)
-        , "p0" .= p0
-        , "p1" .= p1
-        , "p2" .= p2
-        , "p3" .= p3
+        , "p0" .= pointToJSON p0
+        , "p1" .= pointToJSON p1
+        , "p2" .= pointToJSON p2
+        , "p3" .= pointToJSON p3
         , "style" .= styleJson st
         ]
     OpText p txt st ->
       Aeson.object
         [ "op" .= ("text" :: Text)
-        , "p" .= p
+        , "p" .= pointToJSON p
         , "text" .= txt
         , "style" .= styleJson st
         ]
@@ -819,7 +827,7 @@ orElse (Just x) _ = Just x
 orElse Nothing y = y
 
 fmtPt :: Point -> Text
-fmtPt p = fmtD p.x <> " " <> fmtD p.y
+fmtPt (Point px py) = fmtD px <> " " <> fmtD py
 
 fmtD :: Double -> Text
 fmtD v = T.pack (showFFloat (Just 2) v "")

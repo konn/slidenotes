@@ -1,5 +1,6 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | Core pure input/output types for Dunai FRP presentation widgets.
 module Slidenotes.FRP.Types
@@ -33,7 +34,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Generics (Generic)
 
-import Slidenotes.Core.Geometry (Point, Point2 (..), Rect)
+import Slidenotes.Core.Geometry (Point, Rect, pattern Point)
 import Slidenotes.Core.Types (StepDirection (..))
 
 -- | Semantic color palette synced from CSS custom properties (@--sn-*@) so
@@ -109,10 +110,10 @@ data WidgetEvent
 
 instance ToJSON WidgetEvent where
   toJSON = \case
-    WEPointerDown p ->
-      Aeson.object ["type" .= ("pointerdown" :: Text), "x" .= p.x, "y" .= p.y]
-    WEPointerMove p ->
-      Aeson.object ["type" .= ("pointermove" :: Text), "x" .= p.x, "y" .= p.y]
+    WEPointerDown (Point px py) ->
+      Aeson.object ["type" .= ("pointerdown" :: Text), "x" .= px, "y" .= py]
+    WEPointerMove (Point px py) ->
+      Aeson.object ["type" .= ("pointermove" :: Text), "x" .= px, "y" .= py]
     WEPointerUp ->
       Aeson.object ["type" .= ("pointerup" :: Text)]
     WEHover mId ->

@@ -47,7 +47,7 @@ test_geometry =
         r <- gen genRect
         let n = resolveAnchorPoint AnchorNorth 0 r r
             s = resolveAnchorPoint AnchorSouth 0 r r
-        assert $ P.lt .$ ("north.y", n.y) .$ ("south.y", s.y)
+        assert $ P.lt .$ ("north.y", pointY n) .$ ("south.y", pointY s)
     , testProperty "computeConnectorPath always emits a valid SVG M-prefixed path" $ do
         r1 <- gen genRect
         r2 <- gen genRect
@@ -72,11 +72,18 @@ test_geometry =
         let rg = computeRingGeometry RingEllipse 6 Rect{x = 100, y = 200, w = 80, h = 40}
         rg.bounds @?= Rect{x = 94, y = 194, w = 92, h = 52}
         assertBool "ellipse uses SVG arc" (" A " `T.isInfixOf` rg.svgD)
-    , testCase "Point re-exports linear Metric and Additive operations" $ do
+    , testCase "Point is Linear.Affine.Point V2 Double supporting affine, metric, crossZ, dot, and nearZero" $ do
         let a = Point 3 4
             b = Point 0 0
+            v = a .-. b
         distance a b @?= 5
-        norm a @?= 5
-        (a ^+^ Point 1 2) @?= Point 4 6
-        (2 *^ a) @?= Point 6 8
+        distanceA a b @?= 5
+        qdA a b @?= 25
+        norm v @?= 5
+        quadrance v @?= 25
+        dot v (V2 1 2) @?= 11
+        crossZ (V2 1 0) (V2 0 1) @?= 1
+        nearZero (V2 0 0 :: V2 Double) @?= True
+        (a .+^ V2 1 2) @?= Point 4 6
+        (P (V2 3 4)) @?= a
     ]

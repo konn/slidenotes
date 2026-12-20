@@ -281,7 +281,9 @@ sampleWidgetsMainHs =
 sampleWidgetsHs :: Text
 sampleWidgetsHs =
   T.unlines
-    [ "module Widgets"
+    [ "{-# LANGUAGE PatternSynonyms #-}"
+    , ""
+    , "module Widgets"
     , "  ( customWidgets"
     , "  , pulseCircleWidget"
     , "  )"
@@ -291,7 +293,7 @@ sampleWidgetsHs =
     , "import Data.Map.Strict qualified as Map"
     , "import Data.MonadicStreamFunction (arr)"
     , "import Data.Text (Text)"
-    , "import Slidenotes.Core.Geometry (Point (..))"
+    , "import Slidenotes.Core.Geometry (pattern Point)"
     , "import Slidenotes.FRP"
     , ""
     , "-- | Register custom deck widgets here."

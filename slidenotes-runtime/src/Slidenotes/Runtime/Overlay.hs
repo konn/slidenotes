@@ -255,8 +255,8 @@ renderConnector currentClick dir anchors (idx, mc) = do
         else
           svgTag
             "foreignObject"
-            [ makeAttributes "x" (fmtD (cp.labelPos.x - 140))
-            , makeAttributes "y" (fmtD (cp.labelPos.y - 22))
+            [ makeAttributes "x" (fmtD (pointX cp.labelPos - 140))
+            , makeAttributes "y" (fmtD (pointY cp.labelPos - 22))
             , L.width_ "280"
             , L.height_ "44"
             ]

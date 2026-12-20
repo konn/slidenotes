@@ -1,3 +1,5 @@
+{-# LANGUAGE PatternSynonyms #-}
+
 module CDCL.WidgetsSpec (test_cdcl) where
 
 import           Data.Foldable      (toList)
@@ -7,7 +9,7 @@ import           Test.Tasty         (TestTree, testGroup)
 import           Test.Tasty.HUnit   (assertBool, assertEqual, testCase, (@?=))
 
 import CDCL.Widgets
-import Slidenotes.Core.Geometry  (Point2 (..))
+import Slidenotes.Core.Geometry  (pattern Point)
 import Slidenotes.FRP.StepCanvas (runWidgetFrames)
 import Slidenotes.FRP.Types      (WidgetEvent (..), WidgetFrame (..),
                                   defaultWidgetFrame, emptyWidgetProps)

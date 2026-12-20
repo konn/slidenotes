@@ -1,4 +1,5 @@
 {-# LANGUAGE ApplicativeDo, DeriveGeneric, DerivingStrategies #-}
+{-# LANGUAGE PatternSynonyms                                  #-}
 
 -- | Custom interactive Dunai FRP widgets for the CDCL SAT Solver lecture deck.
 -- All vector figures (implication graphs, cuts, 1-UIP resolution graph, 4×4
@@ -59,8 +60,10 @@ import           Numeric                    (showFFloat)
 import           Validation                 (Validation (..), validation)
 
 import Control.Monad.Trans.State.Strict (get, modify')
-import Slidenotes.Core.Geometry         (Point, Point2 (..), distance, nearZero,
-                                         normalize, (*^), (^+^), (^-^))
+import Slidenotes.Core.Geometry         (Point, V2 (..), crossZ, distanceA, dot,
+                                         nearZero, normalize, pattern Point,
+                                         pointX, pointY, quadrance, (*^), (.+^),
+                                         (.-.), (.-^))
 import Slidenotes.FRP.Scene             (SlideDiagram, SvgFit (..),
                                          SvgOptions (..), canvasMoveTo,
                                          canvasPt, canvasSvgOptions,
@@ -370,7 +373,7 @@ buildPartitionPolygon pts =
   case (pts, reverse pts) of
     (p0 : _, pN : _) ->
       let arcLen = polyArcLength pts
-       in if distance p0 pN <= 32 && arcLen >= 70
+       in if distanceA p0 pN <= 32 && arcLen >= 70
             then Just pts
             else case findSelfIntersectionLoop pts of
               Just loopPts | polyArcLength loopPts >= 70 -> Just loopPts
@@ -404,20 +407,20 @@ multistageEdgeSegments =
 -- NO graph vertex (radius 19px), and NO non-incident segment of the user's
 -- drawn stroke. Returns @(framePoint, clockwisePerimeterParam)@.
 escapeToOuterFrame :: Point -> [(Point, Point)] -> Maybe (Point, Double)
-escapeToOuterFrame p otherStrokeSegs =
+escapeToOuterFrame p@(Point px py) otherStrokeSegs =
   let xMin = -50 :: Double
       xMax = 690 :: Double
       yMin = -50 :: Double
       yMax = 360 :: Double
       wF = xMax - xMin
       hF = yMax - yMin
-      clampX = max xMin (min xMax p.x)
-      clampY = max yMin (min yMax p.y)
+      clampX = max xMin (min xMax px)
+      clampY = max yMin (min yMax py)
       candidates =
-        [ (p.y - yMin, (Point clampX yMin, (clampX - xMin) / wF))
-        , (xMax - p.x, (Point xMax clampY, 1 + (clampY - yMin) / hF))
-        , (yMax - p.y, (Point clampX yMax, 2 + (xMax - clampX) / wF))
-        , (p.x - xMin, (Point xMin clampY, 3 + (yMax - clampY) / hF))
+        [ (py - yMin, (Point clampX yMin, (clampX - xMin) / wF))
+        , (xMax - px, (Point xMax clampY, 1 + (clampY - yMin) / hF))
+        , (yMax - py, (Point clampX yMax, 2 + (xMax - clampX) / wF))
+        , (px - xMin, (Point xMin clampY, 3 + (yMax - clampY) / hF))
         ]
       clearCandidates =
         [ cand
@@ -439,38 +442,32 @@ rayIsClear p q otherStrokeSegs =
 -- | Euclidean distance from point @pt@ to line segment @ab@.
 pointToSegmentDist :: Point -> Point -> Point -> Double
 pointToSegmentDist pt a b =
-  let ab = b ^-^ a
-      lenSq = ab.x * ab.x + ab.y * ab.y
-   in if lenSq < 1e-12
-        then distance pt a
+  let ab = b .-. a
+      lenSq = quadrance ab
+   in if nearZero lenSq
+        then distanceA pt a
         else
-          let ap = pt ^-^ a
-              t = max 0 (min 1 ((ap.x * ab.x + ap.y * ab.y) / lenSq))
-              closest = a ^+^ t *^ ab
-           in distance pt closest
+          let t = max 0 (min 1 (dot (pt .-. a) ab / lenSq))
+           in distanceA pt (a .+^ t *^ ab)
 
 -- | Closed segment intersection test (including endpoint / collinear touches
 -- along the segment span).
 segmentsIntersect :: Point -> Point -> Point -> Point -> Bool
 segmentsIntersect a b c d =
-  let r = b ^-^ a
-      s = d ^-^ c
-      denom = cross2 r s
-      qp = c ^-^ a
-   in if abs denom < 1e-9
+  let r = b .-. a
+      s = d .-. c
+      denom = crossZ r s
+      qp = c .-. a
+   in if nearZero denom
         then
-          abs (cross2 qp r) < 1e-6
-            && ( pointToSegmentDist c a b < 1e-6
-                  || pointToSegmentDist d a b < 1e-6
-                  || pointToSegmentDist a c d < 1e-6
-                  || pointToSegmentDist b c d < 1e-6
-               )
+          pointToSegmentDist c a b < 1e-6
+            || pointToSegmentDist d a b < 1e-6
+            || pointToSegmentDist a c d < 1e-6
+            || pointToSegmentDist b c d < 1e-6
         else
-          let t = cross2 qp s / denom
-              u = cross2 qp r / denom
+          let t = crossZ qp s / denom
+              u = crossZ qp r / denom
            in t >= -1e-6 && t <= 1 + 1e-6 && u >= -1e-6 && u <= 1 + 1e-6
-  where
-    cross2 u v = u.x * v.y - u.y * v.x
 
 -- | Exterior corners of @[-50, 690] x [-50, 360]@ visited when walking
 -- clockwise from perimeter parameter @tFrom@ to @tTo@ (mod 4).
@@ -519,28 +516,26 @@ findSelfIntersectionLoop pts =
 -- | Strict proper intersection point of two line segments @ab@ and @cd@.
 segmentIntersection :: Point -> Point -> Point -> Point -> Maybe Point
 segmentIntersection a b c d =
-  let r = b ^-^ a
-      s = d ^-^ c
-      denom = cross2 r s
-   in if abs denom < 1e-9
+  let r = b .-. a
+      s = d .-. c
+      denom = crossZ r s
+   in if nearZero denom
         then Nothing
         else
-          let qp = c ^-^ a
-              t = cross2 qp s / denom
-              u = cross2 qp r / denom
+          let qp = c .-. a
+              t = crossZ qp s / denom
+              u = crossZ qp r / denom
            in if t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6
-                then Just (a ^+^ t *^ r)
+                then Just (a .+^ t *^ r)
                 else Nothing
-  where
-    cross2 u v = u.x * v.y - u.y * v.x
 
-unitOr :: Point -> Point -> Point
+unitOr :: V2 Double -> V2 Double -> V2 Double
 unitOr v fallback
   | nearZero v = fallback
   | otherwise = normalize v
 
 polyArcLength :: [Point] -> Double
-polyArcLength pts = sum (zipWith distance pts (drop 1 pts))
+polyArcLength pts = sum (zipWith distanceA pts (drop 1 pts))
 
 pointInPolygon :: [Point] -> Point -> Bool
 pointInPolygon [] _ = False
@@ -550,11 +545,11 @@ pointInPolygon poly@(pFirst : _) pt =
       crossings = length (filter (rayCrosses pt) edges)
    in odd crossings
   where
-    rayCrosses q (a, b) =
-      let condY = (a.y > q.y) /= (b.y > q.y)
-          denom = b.y - a.y
-          xCross = a.x + (q.y - a.y) * (b.x - a.x) / denom
-       in condY && abs denom > 1e-12 && q.x < xCross
+    rayCrosses (Point qx qy) (Point ax ay, Point bx by) =
+      let condY = (ay > qy) /= (by > qy)
+          denom = by - ay
+          xCross = ax + (qy - ay) * (bx - ax) / denom
+       in condY && not (nearZero denom) && qx < xCross
 
 --------------------------------------------------------------------------------
 -- Demo 1: Interactive Freehand Cut Playground (CDCLCutDemo)
@@ -612,7 +607,7 @@ applyCutEvent st = \case
   WEPointerMove p
     | st.drawing ->
         case st.lastPt of
-          Just prev | distance prev p < 4 -> st
+          Just prev | distanceA prev p < 4 -> st
           _ ->
             st
               { stroke = DL.snoc st.stroke p
@@ -680,11 +675,11 @@ multistageEdgeGeoms :: [CutEdgeGeom]
 multistageEdgeGeoms =
   [ let p0 = uNode.pos
         p1 = vNode.pos
-        dir = unitOr (p1 ^-^ p0) (Point 1 0)
+        dir = unitOr (p1 .-. p0) (V2 1 0)
      in CutEdgeGeom
           { edgeKey = e
-          , startPt = p0 ^+^ 20 *^ dir
-          , endPt = p1 ^-^ 22 *^ dir
+          , startPt = p0 .+^ 20 *^ dir
+          , endPt = p1 .-^ 22 *^ dir
           }
   | e@(u, v) <- multistageEdges
   , Just uNode <- [Map.lookup u multistageNodeMap]
@@ -772,10 +767,10 @@ buildCutSvgBody pal strokePts verdict =
               | isCross = (pal.purple, "2.8", "url(#sn-cut-arr-cross)", [])
               | otherwise = (pal.muted, "1.6", "url(#sn-cut-arr-muted)", [])
          in Svg.line_
-              ( [ Svg.X1_ <<- fmtD eg.startPt.x
-                , Svg.Y1_ <<- fmtD eg.startPt.y
-                , Svg.X2_ <<- fmtD eg.endPt.x
-                , Svg.Y2_ <<- fmtD eg.endPt.y
+              ( [ Svg.X1_ <<- fmtD (pointX eg.startPt)
+                , Svg.Y1_ <<- fmtD (pointY eg.startPt)
+                , Svg.X2_ <<- fmtD (pointX eg.endPt)
+                , Svg.Y2_ <<- fmtD (pointY eg.endPt)
                 , Svg.Stroke_ <<- col
                 , Svg.Stroke_width_ <<- sw
                 , Svg.Marker_end_ <<- markerUrl
@@ -788,7 +783,7 @@ buildCutSvgBody pal strokePts verdict =
           (_ : _ : _) ->
             let ptsTxt =
                   T.unwords
-                    [fmtD p.x <> "," <> fmtD p.y | p <- strokePts]
+                    [fmtD px <> "," <> fmtD py | Point px py <- strokePts]
                 openEndMarkers =
                   case (verdict, strokePts, reverse strokePts) of
                     (CutIncomplete, p0 : _, pN : _) ->
@@ -801,14 +796,14 @@ buildCutSvgBody pal strokePts verdict =
                             ]
                        in mconcat
                             [ Svg.circle_
-                                [ Svg.Cx_ <<- fmtD ep.x
-                                , Svg.Cy_ <<- fmtD ep.y
+                                [ Svg.Cx_ <<- fmtD ex
+                                , Svg.Cy_ <<- fmtD ey
                                 , Svg.R_ <<- "5"
                                 , Svg.Fill_ <<- pal.bg
                                 , Svg.Stroke_ <<- pal.amber
                                 , Svg.Stroke_width_ <<- "2.5"
                                 ]
-                            | ep <- trappedPts
+                            | Point ex ey <- trappedPts
                             ]
                     _ -> mempty
              in Svg.polyline_
@@ -831,8 +826,9 @@ buildCutSvgBody pal strokePts verdict =
               | isConflictSide = ("#fff1f2", pal.red, pal.fg)
               | otherwise =
                   (pal.bg, if n.isDecision then pal.accent else pal.fg, pal.fg)
-            cx = fmtD n.pos.x
-            cy = fmtD n.pos.y
+            Point nx ny = n.pos
+            cx = fmtD nx
+            cy = fmtD ny
             halo =
               if isFrontier
                 then
@@ -857,7 +853,7 @@ buildCutSvgBody pal strokePts verdict =
                 ]
                 <> Svg.text_
                   [ Svg.X_ <<- cx
-                  , Svg.Y_ <<- fmtD (n.pos.y + 4.5)
+                  , Svg.Y_ <<- fmtD (ny + 4.5)
                   , Svg.Text_anchor_ <<- "middle"
                   , Svg.Font_size_ <<- "13.5"
                   , Svg.Font_weight_ <<- "700"
@@ -869,7 +865,7 @@ buildCutSvgBody pal strokePts verdict =
                 then
                   Svg.text_
                     [ Svg.X_ <<- cx
-                    , Svg.Y_ <<- fmtD (n.pos.y + 32)
+                    , Svg.Y_ <<- fmtD (ny + 32)
                     , Svg.Text_anchor_ <<- "middle"
                     , Svg.Font_size_ <<- "10"
                     , Svg.Fill_ <<- pal.muted
@@ -1301,10 +1297,10 @@ renderTseitinAstSvg pal active =
         mconcat
           [ let isHi = active == Just u || active == Just v
              in Svg.line_
-                  [ Svg.X1_ <<- fmtD nu.pos.x
-                  , Svg.Y1_ <<- fmtD nu.pos.y
-                  , Svg.X2_ <<- fmtD nv.pos.x
-                  , Svg.Y2_ <<- fmtD nv.pos.y
+                  [ Svg.X1_ <<- fmtD (pointX nu.pos)
+                  , Svg.Y1_ <<- fmtD (pointY nu.pos)
+                  , Svg.X2_ <<- fmtD (pointX nv.pos)
+                  , Svg.Y2_ <<- fmtD (pointY nv.pos)
                   , Svg.Stroke_ <<- (if isHi then pal.accent else pal.border)
                   , Svg.Stroke_width_ <<- (if isHi then "3" else "2")
                   ]
@@ -1319,12 +1315,13 @@ renderTseitinAstSvg pal active =
                 fillCol = if isActive then col else pal.bg
                 txtCol = if isActive then "#ffffff" else pal.fg
                 rad = if n.nid `elem` ["P", "Q", "R"] then "20" else "22"
+                Point nx ny = n.pos
                 halo =
                   if isActive
                     then
                       Svg.circle_
-                        [ Svg.Cx_ <<- fmtD n.pos.x
-                        , Svg.Cy_ <<- fmtD n.pos.y
+                        [ Svg.Cx_ <<- fmtD nx
+                        , Svg.Cy_ <<- fmtD ny
                         , Svg.R_ <<- "28"
                         , Svg.Fill_ <<- col
                         , Svg.Fill_opacity_ <<- "0.22"
@@ -1334,8 +1331,8 @@ renderTseitinAstSvg pal active =
                   if n.nid /= n.symbol
                     then
                       Svg.text_
-                        [ Svg.X_ <<- fmtD (n.pos.x + 27)
-                        , Svg.Y_ <<- fmtD (n.pos.y + 5)
+                        [ Svg.X_ <<- fmtD (nx + 27)
+                        , Svg.Y_ <<- fmtD (ny + 5)
                         , Svg.Font_size_ <<- "13"
                         , Svg.Font_weight_ <<- "700"
                         , Svg.Fill_ <<- col
@@ -1350,16 +1347,16 @@ renderTseitinAstSvg pal active =
                   ]
                   ( halo
                       <> Svg.circle_
-                        [ Svg.Cx_ <<- fmtD n.pos.x
-                        , Svg.Cy_ <<- fmtD n.pos.y
+                        [ Svg.Cx_ <<- fmtD nx
+                        , Svg.Cy_ <<- fmtD ny
                         , Svg.R_ <<- rad
                         , Svg.Fill_ <<- fillCol
                         , Svg.Stroke_ <<- col
                         , Svg.Stroke_width_ <<- (if isActive then "3" else "2")
                         ]
                       <> Svg.text_
-                        [ Svg.X_ <<- fmtD n.pos.x
-                        , Svg.Y_ <<- fmtD (n.pos.y + 6)
+                        [ Svg.X_ <<- fmtD nx
+                        , Svg.Y_ <<- fmtD (ny + 6)
                         , Svg.Text_anchor_ <<- "middle"
                         , Svg.Font_size_ <<- "17"
                         , Svg.Font_weight_ <<- "700"
@@ -1583,7 +1580,7 @@ cdclWidgets =
 --------------------------------------------------------------------------------
 
 toDiagPt :: Point -> D.P2 Double
-toDiagPt p = canvasPt p.x p.y
+toDiagPt (Point x y) = canvasPt x y
 
 diagGraphEdge
   :: ThemePalette
